@@ -1,0 +1,35 @@
+{
+  "name": "granary-erp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A small, configurable ERP: sales, purchasing, inventory, production and double-entry finance on Cloudflare Workers + D1.",
+  "scripts": {
+    "dev": "npm run db:migrate && concurrently -n api,web -c green,blue \"wrangler dev --port 8787\" \"vite\"",
+    "build": "tsc --noEmit && vite build",
+    "preview": "npm run build && npm run db:migrate && wrangler dev --port 8787",
+    "deploy": "npm run build && wrangler d1 migrations apply granary --remote && wrangler deploy",
+    "db:migrate": "wrangler d1 migrations apply granary --local",
+    "test": "vitest run",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/hanken-grotesk": "^5.1.0",
+    "@fontsource-variable/newsreader": "^5.1.0",
+    "hono": "^4.6.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.28.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250101.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.0",
+    "vitest": "^2.1.8",
+    "wrangler": "^4.0.0"
+  }
+}

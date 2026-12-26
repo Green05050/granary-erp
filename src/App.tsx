@@ -1,0 +1,149 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { NavLink, Route, Routes, useLocation } from 'react-router-dom';
+import { AppContext, Boot, Loading, Permission, api } from './lib';
+import { Login, PasswordModal, Setup } from './pages/Auth';
+import { Dashboard } from './pages/Dashboard';
+import { AccountLedger, Accounts, Journal, Reports } from './pages/Finance';
+import { Import } from './pages/Import';
+import { InvoiceDetail, Invoices } from './pages/Invoices';
+import { Learn } from './pages/Learn';
+import { OrderDetail, OrderForm, Orders } from './pages/Orders';
+import { PartnerDetail, Partners } from './pages/Partners';
+import { Boms, WorkOrderDetail, WorkOrders } from './pages/Production';
+import { Movements, ProductDetail, Products, Reorder } from './pages/Products';
+import { Settings } from './pages/Settings';
+import { Activity, Users } from './pages/Users';
+
+const NAV: [string, [string, string][]][] = [
+  ['Sales', [['/sales/orders', 'Orders'], ['/sales/invoices', 'Invoices'], ['/sales/customers', 'Customers']]],
+  ['Purchasing', [['/purchasing/orders', 'Orders'], ['/purchasing/bills', 'Bills'], ['/purchasing/suppliers', 'Suppliers']]],
+  ['Inventory', [['/inventory/products', 'Products'], ['/inventory/moves', 'Movements'], ['/inventory/reorder', 'Reorder and forecast']]],
+  ['Production', [['/production/boms', 'Bills of materials'], ['/production/work-orders', 'Work orders']]],
+  ['Finance', [['/finance/accounts', 'Chart of accounts'], ['/finance/journal', 'Journal'], ['/finance/reports', 'Reports']]],
+];
+
+type Bootstrap = { initialized: boolean; user: Boot['user'] | null; company: any; demo_roles?: any[] } & Partial<Boot>;
+
+export function App() {
+  const [boot, setBoot] = useState<Bootstrap | null>(null);
+  const [error, setError] = useState('');
+  const [hints, setHintsState] = useState(() => localStorage.getItem('granary.hints') !== 'off');
+  const [toast, setToast] = useState<{ msg: string; bad?: boolean } | null>(null);
+  const [menu, setMenu] = useState(false);
+  const [password, setPassword] = useState(false);
+  const timer = useRef<number>();
+  const location = useLocation();
+
+  const refresh = useCallback(() => {
+    api.get('/bootstrap').then(setBoot, (e) => setError(e.message));
+  }, []);
+  useEffect(refresh, [refresh]);
+  // If any request finds the session has ended, go back to the sign-in screen.
+  useEffect(() => {
+    window.addEventListener('granary:signed-out', refresh);
+    return () => window.removeEventListener('granary:signed-out', refresh);
+  }, [refresh]);
+  useEffect(() => {
+    setMenu(false);
+    window.scrollTo(0, 0);
+  }, [location.pathname]);
+
+  const showToast = useCallback((msg: string, bad?: boolean) => {
+    setToast({ msg, bad });
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setToast(null), 3200);
+  }, []);
+  const setHints = (v: boolean) => {
+    setHintsState(v);
+    localStorage.setItem('granary.hints', v ? 'on' : 'off');
+  };
+
+  if (!boot) return <div className="setup"><Loading error={error} /></div>;
+  if (!boot.initialized) return <Setup onDone={refresh} />;
+  if (!boot.user) return <Login company={boot.company} demoRoles={boot.demo_roles ?? []} onDone={refresh} />;
+
+  const user = boot.user;
+  const can = (...anyOf: Permission[]) => anyOf.some((p) => user.permissions.includes(p));
+  const link = ({ isActive }: { isActive: boolean }) => 'nav' + (isActive ? ' active' : '');
+  const signOut = () => api.post('/auth/logout').then(() => { window.location.href = '/'; });
+
+  return (
+    <AppContext.Provider value={{ ...(boot as Boot), refresh, hints, setHints, toast: showToast }}>
+      <div className="shell">
+        <div className="topbar">
+          <b>Granary</b>
+          <button onClick={() => setMenu(!menu)} aria-expanded={menu}>{menu ? 'Close' : 'Menu'}</button>
+        </div>
+        <nav className={'side' + (menu ? ' open' : '')} aria-label="Main">
+          <NavLink to="/" className="brand">
+            <b>Granary</b>
+            <span>{boot.company.name}</span>
+          </NavLink>
+          <NavLink to="/" end className={link}>Dashboard</NavLink>
+          {NAV.map(([group, links]) => (
+            <div className="nav-group" key={group}>
+              <h2>{group}</h2>
+              {links.map(([to, label]) => <NavLink key={to} to={to} className={link}>{label}</NavLink>)}
+            </div>
+          ))}
+          <div className="nav-group">
+            <h2>Help and setup</h2>
+            <NavLink to="/learn" className={link}>How an ERP works</NavLink>
+            {can('sales', 'purchasing', 'stock') && <NavLink to="/import" className={link}>Import from CSV</NavLink>}
+            {can('admin') && <NavLink to="/users" className={link}>Users</NavLink>}
+            {can('admin') && <NavLink to="/activity" className={link}>Activity log</NavLink>}
+            {can('admin') && <NavLink to="/settings" className={link}>Settings</NavLink>}
+          </div>
+          <div className="who">
+            <b>{user.name}</b>
+            <span>{user.role_label}{user.is_demo ? ', demo sign-in' : ''}</span>
+            <div>
+              {!user.is_demo && <button onClick={() => setPassword(true)}>Change password</button>}
+              <button onClick={signOut}>{user.is_demo ? 'Switch role' : 'Sign out'}</button>
+            </div>
+          </div>
+          <label className="toggle">
+            <input type="checkbox" checked={hints} onChange={(e) => setHints(e.target.checked)} />
+            <span>Show learning notes at the top of each page</span>
+          </label>
+        </nav>
+        <main className="main">
+          <Routes>
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/sales/orders" element={<Orders kind="sale" />} />
+            <Route path="/sales/orders/new" element={<OrderForm kind="sale" />} />
+            <Route path="/purchasing/orders" element={<Orders kind="purchase" />} />
+            <Route path="/purchasing/orders/new" element={<OrderForm kind="purchase" />} />
+            <Route path="/orders/:id" element={<OrderDetail />} />
+            <Route path="/orders/:id/edit" element={<OrderForm />} />
+            <Route path="/sales/invoices" element={<Invoices kind="invoice" />} />
+            <Route path="/purchasing/bills" element={<Invoices kind="bill" />} />
+            <Route path="/invoices/:id" element={<InvoiceDetail />} />
+            <Route path="/sales/customers" element={<Partners kind="customer" />} />
+            <Route path="/purchasing/suppliers" element={<Partners kind="supplier" />} />
+            <Route path="/partners/:id" element={<PartnerDetail />} />
+            <Route path="/inventory/products" element={<Products />} />
+            <Route path="/inventory/products/:id" element={<ProductDetail />} />
+            <Route path="/inventory/moves" element={<Movements />} />
+            <Route path="/inventory/reorder" element={<Reorder />} />
+            <Route path="/production/boms" element={<Boms />} />
+            <Route path="/production/work-orders" element={<WorkOrders />} />
+            <Route path="/production/work-orders/:id" element={<WorkOrderDetail />} />
+            <Route path="/finance/accounts" element={<Accounts />} />
+            <Route path="/finance/accounts/:id" element={<AccountLedger />} />
+            <Route path="/finance/journal" element={<Journal />} />
+            <Route path="/finance/reports" element={<Reports />} />
+            <Route path="/learn" element={<Learn />} />
+            <Route path="/import" element={<Import />} />
+            <Route path="/users" element={<Users />} />
+            <Route path="/activity" element={<Activity />} />
+            <Route path="/settings" element={<Settings />} />
+            <Route path="*" element={<p>That page does not exist. <NavLink to="/">Back to the dashboard</NavLink></p>} />
+          </Routes>
+        </main>
+      </div>
+      {password && <PasswordModal onClose={() => setPassword(false)} />}
+      {toast && <div className={'toast' + (toast.bad ? ' bad' : '')} role="status">{toast.msg}</div>}
+    </AppContext.Provider>
+  );
+}
