@@ -19,6 +19,8 @@ export type Company = {
   service_level: number;
   /** Stock planning: how many days of demand one reorder should cover. */
   cover_days: number;
+  /** Nothing may be posted on or before this date. Empty when no period has been closed. */
+  lock_date: string;
 };
 
 const CHART: [code: string, name: string, type: string, role: string | null][] = [
@@ -46,13 +48,19 @@ const CHART: [code: string, name: string, type: string, role: string | null][] =
 /** Everything the business has recorded, in an order that is safe to delete (children before parents). */
 export const BUSINESS_TABLES = [
   'activity', 'journal_lines', 'journal_entries', 'payments', 'invoice_lines', 'invoices', 'shipment_lines', 'shipments',
-  'order_lines', 'orders', 'work_orders', 'bom_lines', 'boms', 'stock_moves', 'products', 'partners', 'tax_codes', 'accounts', 'settings',
+  'order_lines', 'orders', 'work_orders', 'bom_lines', 'boms', 'stock_moves', 'supplier_prices', 'budgets', 'products',
+  'partners', 'tax_codes', 'accounts', 'settings',
 ];
-export const USER_TABLES = ['sessions', 'users'];
+export const USER_TABLES = ['sessions', 'users', 'sign_in_limits'];
+
+export const DEMO_COMPANY_NAME = 'Harbour Lane Coffee Roasters Ltd';
 
 /** Builds a fresh company. Returns a Ctx whose statements create everything. */
 export function buildCompany(company: Company, standardRate: number, today: string): Ctx {
   const ctx = new Ctx({}, {}, new Map(), new Map());
+  ctx.guard = false; // the tables are empty, so there is nothing to have gone stale
+  ctx.today = today;
+  ctx.touch();
   const accounts = new Map<string, string>();
   for (const [code, name, type, role] of CHART) {
     const id = uid();
@@ -73,10 +81,18 @@ export function buildCompany(company: Company, standardRate: number, today: stri
 
 const trim = (n: number) => String(Math.round(n * 100) / 100);
 
-// ---------- Demo company: Harbour Lane Provisions Ltd (fictional) ----------
+// ---------- Demo company: Harbour Lane Coffee Roasters Ltd (fictional) ----------
+//
+// A small roastery. It buys green coffee and packaging, roasts and packs its own blends
+// (green beans lose about 15% of their weight in the roaster, which the recipes allow for),
+// and sells to cafes, shops, hotels and offices. A gift box is made from three finished bags,
+// so the recipes are two levels deep.
+
+/** How a supplier behaves: quoted lead time, how early or late it tends to be, and how often it splits or botches a delivery. */
+type Behaviour = { lead: number; early: number; late: number; split: number; faulty: number };
 
 function buildDemo(ctx: Ctx, acct: Map<string, string>, std: string, zero: string, today: string) {
-  const rand = mulberry32(20261);
+  const rand = mulberry32(20271);
   const between = (a: number, b: number) => a + Math.floor(rand() * (b - a + 1));
   const pick = <T,>(xs: T[]) => xs[Math.floor(rand() * xs.length)];
 
@@ -87,91 +103,144 @@ function buildDemo(ctx: Ctx, acct: Map<string, string>, std: string, zero: strin
       phone: `01632 ${between(960000, 960999)}`, notes: '', archived: 0,
     });
 
+  const behaviour = new Map<string, Behaviour>();
+  const supplier = (name: string, contact: string, city: string, terms: number, b: Behaviour) => {
+    const row = partner('supplier', name, contact, city, terms);
+    behaviour.set(row.id, b);
+    return row;
+  };
   const sup = {
-    tea: partner('supplier', 'Silverleaf Tea Importers', 'Hannah Whitcombe', 'London', 30),
-    dates: partner('supplier', 'Oasis Grove Imports', 'Yusuf Rahmani', 'Birmingham', 30),
-    pantry: partner('supplier', 'Meadowbank Apiaries & Pantry', 'Ellen Marsh', 'Hereford', 14),
-    pack: partner('supplier', 'Brightfold Packaging', 'Callum Reyes', 'Leeds', 30),
-    courier: partner('supplier', 'Swiftline Couriers', 'Priya Nair', 'Bristol', 14),
+    cordillera: supplier('Cordillera Green Coffee Importers', 'Hannah Whitcombe', 'London', 30, { lead: 9, early: 1, late: 1, split: 0.05, faulty: 0 }),
+    rift: supplier('Rift Valley Coffee Traders', 'Yusuf Rahmani', 'Birmingham', 30, { lead: 12, early: 0, late: 6, split: 0.3, faulty: 0 }),
+    meridian: supplier('Atlas Bean Brokers', 'Ellen Foster', 'Liverpool', 45, { lead: 14, early: 0, late: 3, split: 0.15, faulty: 0 }),
+    brightfold: supplier('Brightfold Packaging', 'Callum Reyes', 'Leeds', 30, { lead: 6, early: 1, late: 0, split: 0, faulty: 0.3 }),
+    packright: supplier('PackRight Direct', 'Meera Solanki', 'Manchester', 30, { lead: 8, early: 1, late: 0, split: 0, faulty: 0 }),
+    kettle: supplier('Kettle & Cup Supplies', 'Owen Blake', 'Bristol', 14, { lead: 5, early: 0, late: 2, split: 0, faulty: 0 }),
+    courier: supplier('Swiftline Couriers', 'Priya Nair', 'Bristol', 14, { lead: 1, early: 0, late: 0, split: 0, faulty: 0 }),
   };
 
-  // name, contact, city, terms, size (order weight), days late when paying, buys hampers
-  const customerSpec: [string, string, string, number, number, number, boolean][] = [
-    ['The Copper Kettle Café', 'Maya Lindqvist', 'Bath', 30, 3, 0, false],
-    ['Fernhill Farm Shop', 'Tom Ashworth', 'Taunton', 30, 3, 4, false],
-    ['Larder & Vine Delicatessen', 'Sofia Marchetti', 'Bristol', 30, 4, 0, false],
-    ['Quayside Coffee Roasters', 'Idris Okafor', 'Plymouth', 14, 2, 2, false],
-    ['Rosewood Tea Rooms', 'Charlotte Penrose', 'Cheltenham', 30, 2, 26, false],
-    ['Northgate Wholefoods', 'Amara Siddiqui', 'Gloucester', 30, 4, 0, false],
-    ['Bramble & Thyme Bistro', 'Lewis Carter', 'Wells', 14, 1, 9, false],
-    ['Saffron Street Kitchen', 'Zaynab Karimi', 'Bristol', 30, 2, 0, false],
-    ['Hollis & Wren Solicitors', 'Grace Hollis', 'Bristol', 30, 1, 0, true],
-    ['Meridian Architects', 'Daniel Osei', 'Cardiff', 30, 1, 33, true],
-    ['Tidewater Hotel', 'Elena Vasquez', 'Weston-super-Mare', 30, 3, 5, true],
-    ['Greenacre Garden Centre', 'Robert Finch', 'Swindon', 30, 2, 0, true],
+  // name, contact, city, terms, size (order weight), days late when paying, what they buy
+  const customerSpec: [string, string, string, number, number, number, 'cafe' | 'shop' | 'office'][] = [
+    ['The Copper Kettle Café', 'Maya Lindqvist', 'Bath', 30, 3, 0, 'cafe'],
+    ['Quayside Espresso Bar', 'Idris Okafor', 'Plymouth', 14, 2, 2, 'cafe'],
+    ['Rosewood Tea Rooms', 'Charlotte Penrose', 'Cheltenham', 30, 2, 26, 'cafe'],
+    ['Bramble & Thyme Bistro', 'Lewis Carter', 'Wells', 14, 1, 9, 'cafe'],
+    ['Saffron Street Kitchen', 'Zaynab Karimi', 'Bristol', 30, 2, 0, 'cafe'],
+    ['Tidewater Hotel', 'Elena Vasquez', 'Weston-super-Mare', 30, 3, 5, 'cafe'],
+    ['Fernhill Farm Shop', 'Tom Ashworth', 'Taunton', 30, 3, 4, 'shop'],
+    ['Larder & Vine Delicatessen', 'Sofia Marchetti', 'Bristol', 30, 3, 0, 'shop'],
+    ['Northgate Wholefoods', 'Amara Siddiqui', 'Gloucester', 30, 4, 0, 'shop'],
+    ['Greenacre Garden Centre', 'Robert Finch', 'Swindon', 30, 2, 0, 'shop'],
+    ['Hollis & Wren Solicitors', 'Grace Hollis', 'Bristol', 30, 1, 0, 'office'],
+    ['Meridian Architects', 'Daniel Osei', 'Cardiff', 30, 1, 33, 'office'],
   ];
-  const customers = customerSpec.map(([name, contact, city, terms, size, late, hampers]) => ({
-    row: partner('customer', name, contact, city, terms), size, late, hampers,
+  const customers = customerSpec.map(([name, contact, city, terms, size, late, type]) => ({
+    row: partner('customer', name, contact, city, terms), size, late, type,
   }));
 
-  const LEAD: Record<string, number> = {
-    'Silverleaf Tea Importers': 6, 'Oasis Grove Imports': 7, 'Meadowbank Apiaries & Pantry': 5, 'Brightfold Packaging': 7,
-  };
+  /** Who sells each bought product and at what price. The first source is the usual one. */
+  const sources = new Map<string, { supplier: Row; price: number }[]>();
+
   const product = (
-    sku: string, name: string, category: string, uom: string, sale: number, buy: number, tax: string,
-    supplier: Row | null, rop: number, roq: number, opts: Partial<Row> = {},
+    sku: string, name: string, category: string, uom: string, sale: number, tax: string, rop: number, roq: number,
+    from: [Row, number][] = [], opts: Partial<Row> = {},
   ): Row => {
+    const main = from[0];
     const p = {
-      id: uid(), sku, name, kind: 'stock', category, uom, sale_price: sale, purchase_price: buy, tax_code_id: tax,
-      supplier_id: supplier?.id ?? null, expense_account_id: null, reorder_point: rop, reorder_qty: roq,
-      manufactured: 0, on_hand: 0, stock_value: 0, archived: 0, lead_time_days: supplier ? LEAD[supplier.name] ?? 7 : 2, ...opts,
+      id: uid(), sku, name, kind: 'stock', category, uom, sale_price: sale, purchase_price: main?.[1] ?? 0, tax_code_id: tax,
+      supplier_id: main?.[0].id ?? null, expense_account_id: null, reorder_point: rop, reorder_qty: roq,
+      manufactured: 0, on_hand: 0, stock_value: 0, archived: 0, lead_time_days: main ? behaviour.get(main[0].id)!.lead : 2, ...opts,
     };
     ctx.insert('products', p);
     ctx.products.set(p.id, p);
+    if (from.length) {
+      sources.set(p.id, from.map(([s, price]) => ({ supplier: s, price })));
+      for (const [s, price] of from) {
+        ctx.insert('supplier_prices', { id: uid(), product_id: p.id, supplier_id: s.id, price, lead_time_days: behaviour.get(s.id)!.lead });
+      }
+    }
     return p;
   };
+  const made = { manufactured: 1 };
 
   const P = {
-    teaEB: product('TEA-EB-250', 'English Breakfast loose tea 250g', 'Tea', 'bag', 650, 320, zero, sup.tea, 60, 180),
-    teaEG: product('TEA-EG-250', 'Earl Grey loose tea 250g', 'Tea', 'bag', 690, 340, zero, sup.tea, 50, 150),
-    teaMN: product('TEA-MN-100', 'Moroccan mint tea 100g', 'Tea', 'bag', 450, 210, zero, sup.tea, 40, 120),
-    datMJ: product('DAT-MJ-500', 'Medjool dates 500g', 'Dates', 'box', 890, 480, zero, sup.dates, 50, 160),
-    datDN: product('DAT-DN-1K', 'Deglet Nour dates 1kg', 'Dates', 'box', 950, 520, zero, sup.dates, 30, 100),
-    honWF: product('HON-WF-340', 'Wildflower honey 340g', 'Pantry', 'jar', 750, 390, zero, sup.pantry, 50, 150),
-    honAC: product('HON-AC-340', 'Acacia honey 340g', 'Pantry', 'jar', 880, 460, zero, sup.pantry, 40, 120),
-    oil: product('OIL-EV-500', 'Extra virgin olive oil 500ml', 'Pantry', 'bottle', 1050, 550, zero, sup.pantry, 40, 120),
-    pist: product('NUT-PI-200', 'Roasted pistachios 200g', 'Nuts', 'bag', 690, 370, zero, sup.dates, 40, 120),
-    almd: product('NUT-AL-200', 'Whole almonds 200g', 'Nuts', 'bag', 550, 290, zero, sup.dates, 40, 120),
-    choc: product('CHO-DK-100', 'Dark chocolate bar 70% 100g', 'Confectionery', 'bar', 320, 160, std, sup.pantry, 60, 200),
-    boxM: product('BOX-GFT-M', 'Gift box, medium', 'Packaging', 'each', 0, 110, std, sup.pack, 40, 150),
-    boxL: product('BOX-GFT-L', 'Gift box, large', 'Packaging', 'each', 0, 160, std, sup.pack, 30, 120),
-    wool: product('PKG-WOOL', 'Wood wool fill 100g', 'Packaging', 'bag', 0, 35, std, sup.pack, 80, 300),
-    ribbon: product('PKG-RIB', 'Satin ribbon', 'Packaging', 'metre', 0, 12, std, sup.pack, 100, 400),
-    card: product('PKG-CARD', 'Greeting card with envelope', 'Packaging', 'each', 0, 30, std, sup.pack, 60, 250),
-    hampTea: product('HMP-TEA', 'Afternoon Tea hamper', 'Hampers', 'each', 3200, 0, std, null, 15, 30, { manufactured: 1 }),
-    hampOrc: product('HMP-ORC', 'Orchard & Grove hamper', 'Hampers', 'each', 4800, 0, std, null, 10, 20, { manufactured: 1 }),
-    delivery: product('SVC-DELIVERY', 'Delivery charge', 'Services', 'each', 600, 0, std, null, 0, 0, { kind: 'service' }),
-    courier: product('SVC-COURIER', 'Courier collection', 'Services', 'each', 0, 4500, std, sup.courier, 0, 0, {
+    // Green coffee, bought by the kilo. Most have a second source at a different price and speed.
+    brazil: product('GRN-BRA', 'Green coffee, Brazil Santos', 'Green coffee', 'kg', 0, zero, 130, 300, [[sup.cordillera, 420], [sup.meridian, 395]]),
+    colombia: product('GRN-COL', 'Green coffee, Colombia Supremo', 'Green coffee', 'kg', 0, zero, 90, 200, [[sup.cordillera, 560], [sup.meridian, 535]]),
+    ethiopia: product('GRN-ETH', 'Green coffee, Ethiopia Sidamo', 'Green coffee', 'kg', 0, zero, 50, 100, [[sup.rift, 640], [sup.cordillera, 690]]),
+    decaf: product('GRN-DEC', 'Green coffee, decaf Colombia', 'Green coffee', 'kg', 0, zero, 25, 60, [[sup.cordillera, 690]]),
+    // Packaging
+    bag250: product('BAG-250', 'Valve bag 250g', 'Packaging', 'each', 0, std, 220, 600, [[sup.brightfold, 14], [sup.packright, 12]]),
+    bag1kg: product('BAG-1KG', 'Valve bag 1kg', 'Packaging', 'each', 0, std, 200, 600, [[sup.brightfold, 26], [sup.packright, 23]]),
+    label: product('LBL-STD', 'Printed label', 'Packaging', 'each', 0, std, 400, 1500, [[sup.brightfold, 3], [sup.packright, 3]]),
+    giftBox: product('BOX-GIFT', 'Gift box for three bags', 'Packaging', 'each', 0, std, 30, 100, [[sup.brightfold, 120]]),
+    // Bought and sold as they are
+    filters: product('FLT-100', 'Paper filters, pack of 100', 'Brewing supplies', 'pack', 390, std, 30, 100, [[sup.kettle, 210]]),
+    cups: product('CUP-50', 'Takeaway cups, sleeve of 50', 'Brewing supplies', 'sleeve', 420, std, 30, 100, [[sup.kettle, 240]]),
+    // Roasted and packed in-house
+    house1kg: product('HB-1KG', 'House Blend 1kg', 'Roasted coffee', 'bag', 1750, zero, 40, 60, [], made),
+    espresso1kg: product('ESP-1KG', 'Espresso Blend 1kg', 'Roasted coffee', 'bag', 1890, zero, 40, 60, [], made),
+    house250: product('HB-250', 'House Blend 250g', 'Roasted coffee', 'bag', 520, zero, 50, 96, [], made),
+    ethiopia250: product('SO-ETH-250', 'Ethiopia Sidamo single origin 250g', 'Roasted coffee', 'bag', 690, zero, 36, 60, [], made),
+    decaf250: product('DEC-250', 'Decaf Colombia 250g', 'Roasted coffee', 'bag', 640, zero, 30, 48, [], made),
+    giftTrio: product('GIFT-TRIO', 'Coffee gift box, three 250g bags', 'Gifts', 'each', 2400, std, 10, 20, [], made),
+    // Services
+    delivery: product('SVC-DELIVERY', 'Delivery charge', 'Services', 'each', 600, std, 0, 0, [], { kind: 'service' }),
+    courier: product('SVC-COURIER', 'Courier collection', 'Services', 'each', 0, std, 0, 0, [[sup.courier, 4500]], {
       kind: 'service', expense_account_id: acct.get('6200'),
     }),
   };
 
+  // Recipes. 290g of green coffee makes a 250g bag: the rest is lost as moisture in the roaster.
   const bom = (product: Row, parts: [Row, number][]) => {
     const b = ctx.insert('boms', { id: uid(), product_id: product.id, output_qty: 1 });
     const lines = parts.map(([c, qty]) => ctx.insert('bom_lines', { bom_id: b.id, component_id: c.id, qty }));
     return { bom: b, lines, product };
   };
   const boms = [
-    bom(P.hampTea, [[P.teaEB, 1], [P.teaEG, 1], [P.honWF, 1], [P.choc, 2], [P.boxM, 1], [P.wool, 1], [P.ribbon, 1.5], [P.card, 1]]),
-    bom(P.hampOrc, [[P.datMJ, 1], [P.pist, 1], [P.almd, 1], [P.oil, 1], [P.honAC, 1], [P.boxL, 1], [P.wool, 2], [P.ribbon, 2], [P.card, 1]]),
+    bom(P.house1kg, [[P.brazil, 0.72], [P.colombia, 0.44], [P.bag1kg, 1], [P.label, 1]]),
+    bom(P.espresso1kg, [[P.brazil, 0.58], [P.colombia, 0.35], [P.ethiopia, 0.23], [P.bag1kg, 1], [P.label, 1]]),
+    bom(P.house250, [[P.brazil, 0.18], [P.colombia, 0.11], [P.bag250, 1], [P.label, 1]]),
+    bom(P.ethiopia250, [[P.ethiopia, 0.29], [P.bag250, 1], [P.label, 1]]),
+    bom(P.decaf250, [[P.decaf, 0.29], [P.bag250, 1], [P.label, 1]]),
+    bom(P.giftTrio, [[P.house250, 1], [P.ethiopia250, 1], [P.decaf250, 1], [P.giftBox, 1]]), // made from finished bags
   ];
 
-  const resale = [P.teaEB, P.teaEG, P.teaMN, P.datMJ, P.datDN, P.honWF, P.honAC, P.oil, P.pist, P.almd, P.choc];
-  const purchasable = [...resale, P.boxM, P.boxL, P.wool, P.ribbon, P.card];
+  const purchasable = [P.brazil, P.colombia, P.ethiopia, P.decaf, P.bag250, P.bag1kg, P.label, P.giftBox, P.filters, P.cups];
 
-  // ----- Run the business day by day. Anything scheduled after today simply has not happened yet. -----
+  // The budget: what the owner planned at the start of the period, set against what actually happens.
   const DAYS = 182;
   const start = addDays(today, -DAYS);
+  const firstMonth = start.slice(0, 7);
+  const monthAfter = (m: string, n: number) => {
+    const d = new Date(m + '-01T00:00:00Z');
+    d.setUTCMonth(d.getUTCMonth() + n);
+    return d.toISOString().slice(0, 7);
+  };
+  const overheads: [string, string, number][] = [
+    ['6000', 'Rent for the roastery', 125000],
+    ['6100', 'Wages', 395000],
+    ['6300', 'Gas, electricity and water', 38000],
+    ['6400', 'Software subscriptions', 4900],
+  ];
+  // Planned sales per day: nothing until the first coffee is roasted, then growing steadily.
+  const firstSale = 24; // the first green coffee takes a fortnight or more to arrive and be roasted
+  const plannedSales = (d: number) => (d < firstSale ? 0 : 24000 + 101 * (d - firstSale));
+  const salesPlan = new Map<string, number>();
+  for (let d = 0; d < 310; d++) {
+    const month = addDays(start, d).slice(0, 7);
+    salesPlan.set(month, (salesPlan.get(month) ?? 0) + plannedSales(d));
+  }
+  for (let i = 0; i < 10; i++) {
+    const month = monthAfter(firstMonth, i);
+    const sales = Math.round((salesPlan.get(month) ?? 0) / 1000) * 1000;
+    const plan: [string, number][] = [['4000', sales], ['5000', Math.round(sales * 0.33)]];
+    // Overheads are paid on the 1st, so a month the business started part-way through has none.
+    if (i > 0 || start.slice(8) === '01') plan.push(['6200', 16000], ...overheads.map(([code, , amount]) => [code, amount] as [string, number]));
+    for (const [code, amount] of plan) if (amount > 0) ctx.insert('budgets', { id: uid(), account_id: acct.get(code)!, month, amount });
+  }
+
+  // ----- Run the business day by day. Anything scheduled after today simply has not happened yet. -----
   const dateOf = (d: number) => addDays(start, d);
   const weekday = (d: number) => new Date(dateOf(d) + 'T00:00:00Z').getUTCDay();
   const events = new Map<number, (() => void)[]>();
@@ -181,59 +250,67 @@ function buildDemo(ctx: Ctx, acct: Map<string, string>, std: string, zero: strin
     events.get(d)!.push(fn);
   };
   const onOrder = new Map<string, number>();
-  let sentBack = false;
   const bank = ctx.roles.bank;
   const manual = (d: number, memo: string, lines: any[]) =>
     postJournal(ctx, dateOf(d), memo, { ref_type: 'manual', ref_id: null, ref_number: null }, lines);
 
-  manual(0, "Owner's capital paid in", [{ account_id: bank, debit: 3000000 }, { account_id: ctx.roles.capital, credit: 3000000 }]);
+  manual(0, "Owner's capital paid in", [{ account_id: bank, debit: 3500000 }, { account_id: ctx.roles.capital, credit: 3500000 }]);
 
-  const purchase = (d: number, supplier: Row, items: { product_id: string; qty: number }[], lead: number) => {
-    const { order, lines } = createOrder(ctx, 'purchase', { partner_id: supplier.id, date: dateOf(d), due_date: dateOf(d + lead) }, items);
+  const purchase = (d: number, supplier: Row, items: { product_id: string; qty: number; unit_price: number }[]) => {
+    const b = behaviour.get(supplier.id)!;
+    const { order, lines } = createOrder(ctx, 'purchase', { partner_id: supplier.id, date: dateOf(d), due_date: dateOf(d + b.lead) }, items);
     confirmOrder(ctx, order);
     for (const it of items) onOrder.set(it.product_id, (onOrder.get(it.product_id) ?? 0) + it.qty);
-    on(d + lead, () => {
-      shipOrder(ctx, order, lines, dateOf(d + lead));
-      for (const it of items) onOrder.set(it.product_id, (onOrder.get(it.product_id) ?? 0) - it.qty);
-      const billDay = d + lead + between(1, 3);
+    const arrives = d + b.lead + between(-b.early, b.late); // suppliers are not always on time
+    const receive = (day: number, share: number, last: boolean) => on(day, () => {
+      const qtys: Record<string, number> = {};
+      for (const l of lines) {
+        qtys[l.id] = last ? l.qty - l.qty_moved : Math.floor(l.qty * share);
+        onOrder.set(l.product_id, (onOrder.get(l.product_id) ?? 0) - qtys[l.id]);
+      }
+      if (Object.values(qtys).some((q) => q > 0)) shipOrder(ctx, order, lines, dateOf(day), qtys);
+      if (!last) return;
+      const billDay = day + between(1, 3);
       on(billDay, () => {
-        const ref = `${supplier.name.slice(0, 2).toUpperCase()}${between(10000, 99999)}`;
         const billLines: Row[] = [];
+        const ref = `${supplier.name.slice(0, 2).toUpperCase()}${between(10000, 99999)}`;
         const bill = invoiceOrder(ctx, order, lines, dateOf(billDay), supplier.terms_days, ref, billLines);
         const payDay = billDay + supplier.terms_days - between(0, 3);
         on(payDay, () => owing(bill) > 0 && payInvoice(ctx, bill, dateOf(payDay), owing(bill)));
-        // Once, a batch of gift boxes arrives crushed and goes back to the supplier for credit.
-        const boxes = billLines.find((l) => l.product_id === P.boxM.id);
-        if (boxes && !sentBack && d > 50) {
-          sentBack = true;
-          on(billDay + 2, () => P.boxM.on_hand >= 20 && creditInvoice(ctx, bill, billLines, {
-            date: dateOf(billDay + 2), reason: 'Arrived crushed', restock: true, lines: [{ line: boxes, qty: 20 }],
+        // Some deliveries have faulty goods in them, which go back for credit.
+        if (rand() < b.faulty) {
+          const bad = pick(billLines.filter((l) => ctx.product(l.product_id).kind === 'stock'));
+          const qty = Math.max(1, Math.round(bad.qty * (between(4, 9) / 100)));
+          on(billDay + 2, () => ctx.product(bad.product_id).on_hand >= qty && creditInvoice(ctx, bill, billLines, {
+            date: dateOf(billDay + 2), reason: pick(['Arrived damaged', 'Printed wrongly', 'Seals faulty']), restock: true, lines: [{ line: bad, qty }],
           }));
         }
       });
     });
+    if (rand() < b.split) {
+      receive(arrives, 0.7, false); // most of it now, the rest a few days later
+      receive(arrives + between(3, 6), 1, true);
+    } else receive(arrives, 1, true);
     return order;
   };
 
   const reorder = (d: number) => {
-    const bySupplier = new Map<string, { product_id: string; qty: number }[]>();
+    const bySupplier = new Map<string, { supplier: Row; items: { product_id: string; qty: number; unit_price: number }[] }>();
     for (const p of purchasable) {
-      if (p.on_hand + (onOrder.get(p.id) ?? 0) < p.reorder_point) {
-        if (!bySupplier.has(p.supplier_id)) bySupplier.set(p.supplier_id, []);
-        bySupplier.get(p.supplier_id)!.push({ product_id: p.id, qty: p.reorder_qty });
-      }
+      if (p.on_hand + (onOrder.get(p.id) ?? 0) >= p.reorder_point) continue;
+      const options = sources.get(p.id)!;
+      const source = options.length > 1 && rand() < 0.3 ? options[1] : options[0]; // now and then try the second source
+      if (!bySupplier.has(source.supplier.id)) bySupplier.set(source.supplier.id, { supplier: source.supplier, items: [] });
+      bySupplier.get(source.supplier.id)!.items.push({ product_id: p.id, qty: p.reorder_qty, unit_price: source.price });
     }
-    for (const [supplierId, items] of bySupplier) {
-      const supplier = Object.values(sup).find((s) => s.id === supplierId)!;
-      purchase(d, supplier, items, (LEAD[supplier.name] ?? 6) + between(-1, 1));
-    }
+    for (const { supplier, items } of bySupplier.values()) purchase(d, supplier, items);
   };
 
   const produce = (d: number) => {
-    for (const b of boms) {
+    for (const b of boms) { // the bags come before the gift box that is made from them
       if (b.product.on_hand >= b.product.reorder_point) continue;
       const planned = { qty: b.product.reorder_qty } as Row;
-      if (requirements(ctx, planned, b.bom, b.lines).some((n) => n.short > 0)) continue; // wait for components
+      if (requirements(ctx, planned, b.bom, b.lines).some((n) => n.short > 0)) continue; // wait for materials
       const wo = createWorkOrder(ctx, b.product.id, b.product.reorder_qty, dateOf(d));
       completeWorkOrder(ctx, wo, b.bom, b.lines, dateOf(d));
     }
@@ -263,7 +340,7 @@ function buildDemo(ctx: Ctx, acct: Map<string, string>, std: string, zero: strin
         const backDay = d + between(3, 9);
         on(backDay, () => {
           const credit = creditInvoice(ctx, inv, invLines, {
-            date: dateOf(backDay), reason: pick(['Damaged in transit', 'Ordered too many', 'Short-dated stock']), restock: true,
+            date: dateOf(backDay), reason: pick(['Damaged in transit', 'Ordered too many', 'Wrong grind sent']), restock: true,
             lines: [{ line: back, qty: Math.min(back.qty, between(1, 4)) }],
           });
           // If the invoice was already paid, the credit becomes a refund a few days later.
@@ -277,49 +354,54 @@ function buildDemo(ctx: Ctx, acct: Map<string, string>, std: string, zero: strin
   const sell = (d: number) => {
     const customer = pick(customers.flatMap((c) => Array(c.size).fill(c)));
     const items: { product_id: string; qty: number }[] = [];
-    const season = d > DAYS - 45 ? 1.6 : 1; // busier in the run-up to today
-    if (customer.hampers && rand() < 0.75) {
-      items.push({ product_id: pick([P.hampTea, P.hampTea, P.hampOrc]).id, qty: Math.round(between(4, 12) * season) });
-      if (rand() < 0.4) items.push({ product_id: pick(resale).id, qty: between(6, 12) });
+    const busy = d > DAYS - 45 ? 1.5 : 1; // busier in the run-up to today
+    if (customer.type === 'cafe') {
+      items.push({ product_id: pick([P.house1kg, P.espresso1kg, P.espresso1kg]).id, qty: between(3, 7) * customer.size });
+      if (rand() < 0.45) items.push({ product_id: P.house1kg.id, qty: between(2, 4) * customer.size });
+      if (rand() < 0.4) items.push({ product_id: pick([P.filters, P.cups]).id, qty: between(2, 5) });
+    } else if (customer.type === 'shop') {
+      const chosen = new Set<Row>([P.house250]);
+      const n = between(2, 3);
+      while (chosen.size < n) chosen.add(pick([P.ethiopia250, P.decaf250, P.house250]));
+      for (const p of chosen) items.push({ product_id: p.id, qty: between(3, 6) * customer.size });
+      if (rand() < 0.3) items.push({ product_id: P.giftTrio.id, qty: Math.round(between(2, 4) * busy) });
     } else {
-      const chosen = new Set<Row>();
-      const n = between(2, 5);
-      while (chosen.size < n) chosen.add(pick(resale));
-      for (const p of chosen) items.push({ product_id: p.id, qty: between(2, 5) * customer.size * 2 });
+      items.push({ product_id: P.house1kg.id, qty: between(2, 5) });
+      if (rand() < 0.7) items.push({ product_id: P.giftTrio.id, qty: Math.round(between(3, 8) * busy) });
     }
-    items.push({ product_id: P.delivery.id, qty: 1 });
-    const { order, lines } = createOrder(ctx, 'sale', { partner_id: customer.row.id, date: dateOf(d) }, items);
+    // The same product twice on one order reads oddly, so merge duplicates.
+    const merged = new Map<string, number>();
+    for (const it of items) merged.set(it.product_id, (merged.get(it.product_id) ?? 0) + it.qty);
+    const orderItems = [...merged].map(([product_id, qty]) => ({ product_id, qty }));
+    orderItems.push({ product_id: P.delivery.id, qty: 1 });
+    const { order, lines } = createOrder(ctx, 'sale', { partner_id: customer.row.id, date: dateOf(d) }, orderItems);
     confirmOrder(ctx, order);
     const shipDay = d + (weekday(d) === 5 ? 3 : 1);
     on(shipDay, () => deliver(shipDay, order, lines, customer));
   };
 
-  const overheads: [string, string, number][] = [
-    ['6000', 'Rent for the unit', 95000],
-    ['6100', 'Wages', 265000],
-    ['6300', 'Electricity and water', 14200],
-    ['6400', 'Software subscriptions', 4900],
-  ];
-
-  // Opening stock: one generous order per supplier in the first week.
-  purchase(1, sup.tea, [P.teaEB, P.teaEG, P.teaMN].map((p) => ({ product_id: p.id, qty: p.reorder_qty })), 4);
-  purchase(1, sup.dates, [P.datMJ, P.datDN, P.pist, P.almd].map((p) => ({ product_id: p.id, qty: p.reorder_qty })), 5);
-  purchase(2, sup.pantry, [P.honWF, P.honAC, P.oil, P.choc].map((p) => ({ product_id: p.id, qty: p.reorder_qty })), 4);
-  purchase(2, sup.pack, [P.boxM, P.boxL, P.wool, P.ribbon, P.card].map((p) => ({ product_id: p.id, qty: p.reorder_qty })), 5);
+  // Opening stock: one generous order per supplier in the first days.
+  const opening = (d: number, supplier: Row, products: Row[]) =>
+    purchase(d, supplier, products.map((p) => ({ product_id: p.id, qty: p.reorder_qty, unit_price: p.purchase_price })));
+  opening(1, sup.cordillera, [P.brazil, P.colombia, P.decaf]);
+  opening(1, sup.rift, [P.ethiopia]);
+  opening(2, sup.brightfold, [P.bag250, P.bag1kg, P.label, P.giftBox]);
+  opening(2, sup.kettle, [P.filters, P.cups]);
 
   for (let d = 0; d <= DAYS; d++) {
     for (const fn of events.get(d) ?? []) fn(); // receipts, bills, deliveries and payments that fall due today
     if (dateOf(d).slice(8) === '01') {
-      for (const [code, memo, amount] of overheads) {
+      for (const [code, memo, planned] of overheads) {
+        const amount = code === '6300' ? Math.round((planned * between(84, 124)) / 10000) * 100 : planned; // energy bills vary
         manual(d, memo, [{ account_id: acct.get(code)!, debit: amount }, { account_id: bank, credit: amount }]);
       }
     }
-    if (d < 8) continue; // still waiting for opening stock
+    if (d < 10) continue; // still waiting for the opening deliveries
     produce(d);
     if (d <= DAYS - 6) reorder(d); // stop buying near the end so there is something to reorder
     const wd = weekday(d);
-    if (wd === 0 || wd === 6) continue;
-    const rate = (0.75 + (0.55 * d) / DAYS) * (d > DAYS - 45 ? 1.45 : 1);
+    if (wd === 0 || wd === 6 || d < firstSale) continue;
+    const rate = (1.15 + (0.75 * d) / DAYS) * (d > DAYS - 45 ? 1.3 : 1);
     let n = Math.floor(rate) + (rand() < rate % 1 ? 1 : 0);
     while (n-- > 0) sell(d);
     if (d % 21 === 10) {
@@ -331,16 +413,16 @@ function buildDemo(ctx: Ctx, acct: Map<string, string>, std: string, zero: strin
   }
 
   // A few documents left at early stages so there is something to work on straight away.
-  createOrder(ctx, 'sale', { partner_id: customers[2].row.id, date: today, notes: 'Quote for the spring menu' }, [
-    { product_id: P.oil.id, qty: 24 }, { product_id: P.honAC.id, qty: 18 }, { product_id: P.delivery.id, qty: 1 },
+  createOrder(ctx, 'sale', { partner_id: customers[7].row.id, date: today, notes: 'Quote for the spring range' }, [
+    { product_id: P.ethiopia250.id, qty: 24 }, { product_id: P.decaf250.id, qty: 18 }, { product_id: P.delivery.id, qty: 1 },
   ]);
-  createOrder(ctx, 'sale', { partner_id: customers[10].row.id, date: addDays(today, -1), notes: 'Welcome hampers for guest rooms' }, [
-    { product_id: P.hampOrc.id, qty: 12 }, { product_id: P.delivery.id, qty: 1 },
+  createOrder(ctx, 'sale', { partner_id: customers[5].row.id, date: addDays(today, -1), notes: 'Welcome gifts for guest rooms' }, [
+    { product_id: P.giftTrio.id, qty: 12 }, { product_id: P.delivery.id, qty: 1 },
   ]);
-  createOrder(ctx, 'purchase', { partner_id: sup.tea.id, date: today, due_date: addDays(today, 6) }, [
-    { product_id: P.teaMN.id, qty: 120 }, { product_id: P.teaEG.id, qty: 100 },
+  createOrder(ctx, 'purchase', { partner_id: sup.rift.id, date: today, due_date: addDays(today, 12) }, [
+    { product_id: P.ethiopia.id, qty: 100, unit_price: 640 },
   ]);
-  createWorkOrder(ctx, P.hampTea.id, 20, today);
+  createWorkOrder(ctx, P.house250.id, 96, today);
 }
 
 function mulberry32(seed: number) {

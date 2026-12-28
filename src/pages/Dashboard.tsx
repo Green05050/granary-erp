@@ -9,7 +9,8 @@ export function Dashboard() {
 
   const months: any[] = data.months;
   const current = months[months.length - 1];
-  const margin = current.revenue ? (current.revenue - current.cost_of_sales) / current.revenue : 0;
+  const books = data.bank != null; // roles without access to the accounts see the operational figures only
+  const margin = current.revenue && books ? (current.revenue - current.cost_of_sales) / current.revenue : 0;
   const t = data.todo;
   const todo: [number, string, string][] = [
     [t.quotes, 'Quotes waiting to be confirmed', '/sales/orders'],
@@ -37,25 +38,25 @@ export function Dashboard() {
       }
     >
       <dl className="facts">
-        <div><dt>Sales this month</dt><dd className="big">{money(current.revenue)}<small>{Math.round(margin * 100)}% gross margin</small></dd></div>
-        <div><dt>Bank balance</dt><dd className="big">{money(data.bank)}</dd></div>
+        <div><dt>Sales this month</dt><dd className="big">{money(current.revenue)}{books && <small>{Math.round(margin * 100)}% gross margin</small>}</dd></div>
+        {books && <div><dt>Bank balance</dt><dd className="big">{money(data.bank)}</dd></div>}
         <div>
           <dt>Owed by customers</dt>
           <dd className="big">{money(data.receivable)}<small className={data.receivable_overdue ? 'neg' : ''}>{money(data.receivable_overdue)} overdue</small></dd>
         </div>
-        <div><dt>Owed to suppliers</dt><dd className="big">{money(data.payable)}<small>{money(data.payable_overdue)} overdue</small></dd></div>
+        {books && <div><dt>Owed to suppliers</dt><dd className="big">{money(data.payable)}<small>{money(data.payable_overdue)} overdue</small></dd></div>}
         <div><dt>Stock on hand</dt><dd className="big">{money(data.stock_value)}<small>at average cost</small></dd></div>
       </dl>
 
       <div className="cols wide-left section">
         <div>
-          <h2 className="small muted" style={{ fontWeight: 500, marginBottom: 6 }}>Sales and costs by month</h2>
+          <h2 className="small muted" style={{ fontWeight: 500, marginBottom: 6 }}>{books ? 'Sales and costs by month' : 'Sales by month'}</h2>
           <div className="sheet">
             <MonthChart months={months} money={money} />
             <div className="legend">
               <span><i style={{ background: 'var(--green)' }} />Sales</span>
-              <span><i style={{ background: '#9cc4b1' }} />Cost of goods sold</span>
-              <span><i style={{ background: '#c9b27a' }} />Overheads</span>
+              {books && <span><i style={{ background: '#9cc4b1' }} />Cost of goods sold</span>}
+              {books && <span><i style={{ background: '#c9b27a' }} />Overheads</span>}
             </div>
           </div>
         </div>
@@ -72,8 +73,8 @@ export function Dashboard() {
         </div>
       </div>
 
-      <div className="cols wide-left section">
-        <div>
+      <div className={'section cols' + (books ? ' wide-left' : '')}>
+        {books && <div>
           <h2 className="small muted" style={{ fontWeight: 500, marginBottom: 6 }}>Latest ledger entries</h2>
           <div className="sheet">
             <table className="ledger">
@@ -92,7 +93,7 @@ export function Dashboard() {
               </tbody>
             </table>
           </div>
-        </div>
+        </div>}
         <div>
           <h2 className="small muted" style={{ fontWeight: 500, marginBottom: 6 }}>Best sellers, last 90 days</h2>
           <div className="sheet">
@@ -114,7 +115,7 @@ export function Dashboard() {
 
 function MonthChart({ months, money }: { months: any[]; money: (n: number) => string }) {
   const W = 640, H = 230, left = 8, bottom = 26, top = 14;
-  const max = Math.max(1, ...months.flatMap((m) => [m.revenue, m.cost_of_sales + m.expenses]));
+  const max = Math.max(1, ...months.flatMap((m) => [m.revenue, (m.cost_of_sales ?? 0) + (m.expenses ?? 0)]));
   const band = (W - left * 2) / months.length;
   const bar = Math.min(34, band / 3.2);
   const y = (v: number) => top + (H - top - bottom) * (1 - v / max);
@@ -132,12 +133,14 @@ function MonthChart({ months, money }: { months: any[]; money: (n: number) => st
             <rect x={cx - bar - 2} y={y(m.revenue)} width={bar} height={y(0) - y(m.revenue)} fill="var(--green)">
               <title>{`${label(m.month)} sales ${money(m.revenue)}`}</title>
             </rect>
-            <rect x={cx + 2} y={y(m.cost_of_sales)} width={bar} height={y(0) - y(m.cost_of_sales)} fill="#9cc4b1">
-              <title>{`${label(m.month)} cost of goods sold ${money(m.cost_of_sales)}`}</title>
-            </rect>
-            <rect x={cx + 2} y={y(m.cost_of_sales + m.expenses)} width={bar} height={y(0) - y(m.expenses)} fill="#c9b27a">
-              <title>{`${label(m.month)} overheads ${money(m.expenses)}`}</title>
-            </rect>
+            {m.cost_of_sales != null && <>
+              <rect x={cx + 2} y={y(m.cost_of_sales)} width={bar} height={y(0) - y(m.cost_of_sales)} fill="#9cc4b1">
+                <title>{`${label(m.month)} cost of goods sold ${money(m.cost_of_sales)}`}</title>
+              </rect>
+              <rect x={cx + 2} y={y(m.cost_of_sales + m.expenses)} width={bar} height={y(0) - y(m.expenses)} fill="#c9b27a">
+                <title>{`${label(m.month)} overheads ${money(m.expenses)}`}</title>
+              </rect>
+            </>}
             <text x={cx} y={H - 8} textAnchor="middle">{label(m.month)}</text>
           </g>
         );

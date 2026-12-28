@@ -18,7 +18,7 @@ export function CompanyFields({ f, set }: { f: any; set: (patch: any) => void })
 
 /** First-run screen: choose demo data or empty books, and create the owner's sign-in. */
 export function Setup({ onDone }: { onDone: () => void }) {
-  const [f, setF] = useState({ name: 'Harbour Lane Provisions Ltd', currency: 'GBP', tax_name: 'VAT', tax_rate: '20', demo: true });
+  const [f, setF] = useState({ name: 'Harbour Lane Coffee Roasters Ltd', currency: 'GBP', tax_name: 'VAT', tax_rate: '20', demo: true });
   const [owner, setOwner] = useState({ name: '', email: '', password: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -46,7 +46,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
       {error && <div className="error">{error}</div>}
       <div className="choice">
         <label>
-          <input type="radio" name="demo" checked={f.demo} onChange={() => set({ demo: true, name: 'Harbour Lane Provisions Ltd' })} />
+          <input type="radio" name="demo" checked={f.demo} onChange={() => set({ demo: true, name: 'Harbour Lane Coffee Roasters Ltd' })} />
           <b>Demo company</b>
           <span>A fictional food and gift wholesaler with customers, suppliers, stock and a full ledger. Visitors can sign in as ready-made roles.</span>
         </label>

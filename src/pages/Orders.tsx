@@ -2,8 +2,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
-  Empty, ExportButton, Field, Loading, Modal, MoneyInput, Page, Status, Trace, api, date, dec, docName, invoiceStatus, pct, qty,
-  useAction, useApi, useApp, useCan, useFmt,
+  Empty, ExportButton, Field, Loading, Modal, MoneyInput, Page, SearchBox, ShowMore, Status, Trace, api, date, dec, docName, invoiceStatus, pct, qty,
+  useAction, useApi, useApp, useCan, useFmt, usePaged,
 } from '../lib';
 
 type Kind = 'sale' | 'purchase';
@@ -15,14 +15,14 @@ const words = (kind: Kind) =>
 const orderStatus = (o: any) => (o.status === 'draft' && o.kind === 'sale' ? 'quote' : o.status);
 
 export function Orders({ kind }: { kind: Kind }) {
-  const { data, error } = useApi<any[]>(`/orders?kind=${kind}`);
   const [filter, setFilter] = useState('open');
+  const [search, setSearch] = useState('');
+  const list = usePaged(`/orders?kind=${kind}&status=${filter}&q=${encodeURIComponent(search)}`);
   const { money } = useFmt();
   const nav = useNavigate();
   const can = useCan();
   const w = words(kind);
-  if (!data) return <Loading error={error} />;
-  const rows = data.filter((o) => (filter === 'all' ? true : filter === 'open' ? o.status === 'draft' || o.status === 'confirmed' : o.status === filter));
+  const rows = list.rows ?? [];
   const progress = (o: any) => {
     if (o.status !== 'confirmed') return '';
     const moved = o.qty_stock ? o.qty_moved / o.qty_stock : 1;
@@ -33,12 +33,13 @@ export function Orders({ kind }: { kind: Kind }) {
     <Page
       title={w.title}
       actions={<>
+        <SearchBox onSearch={setSearch} label={`Search by number or ${w.partners}`} />
         <select value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter" style={{ width: 'auto' }}>
           <option value="open">In progress</option><option value="done">Complete</option><option value="cancelled">Cancelled</option><option value="all">All</option>
         </select>
-        <ExportButton name={kind === 'sale' ? 'sales-orders' : 'purchase-orders'} rows={() => [
+        <ExportButton name={kind === 'sale' ? 'sales-orders' : 'purchase-orders'} rows={async () => [
           ['Number', 'Date', w.partner, 'Status', 'Subtotal', 'Tax', 'Total'],
-          ...rows.map((o) => [o.number, o.date, o.partner_name, orderStatus(o), dec(o.subtotal), dec(o.tax), dec(o.total)]),
+          ...(await list.all()).map((o) => [o.number, o.date, o.partner_name, orderStatus(o), dec(o.subtotal), dec(o.tax), dec(o.total)]),
         ]} />
         {can(kind === 'sale' ? 'sales' : 'purchasing') && <Link className="btn primary" to={`${w.list}/new`}>New {w.one}</Link>}
       </>}
@@ -46,6 +47,7 @@ export function Orders({ kind }: { kind: Kind }) {
         ? <><b>Order to cash.</b> A quote becomes a confirmed order, the goods are delivered, the customer is invoiced, and the invoice is paid. Confirming an order promises stock but posts nothing; delivery and invoicing are what reach the ledgers.</>
         : <><b>Procure to pay.</b> A purchase order is confirmed, the goods are received into stock, the supplier's bill is matched against what arrived, and the bill is paid. You can only be billed for what you received: the three-way match.</>}
     >
+      {list.error && <div className="error">{list.error}</div>}
       <div className="sheet">
         <table className="ledger">
           <thead><tr><th>Number</th><th>Date</th><th>{w.partner}</th><th>Progress</th><th className="r">Total</th><th>Status</th></tr></thead>
@@ -62,8 +64,10 @@ export function Orders({ kind }: { kind: Kind }) {
             ))}
           </tbody>
         </table>
-        {!rows.length && <Empty title={`No ${w.title.toLowerCase()} here`}>Change the filter, or create a new {w.one}.</Empty>}
+        {!list.rows && !list.error && <p className="muted" style={{ padding: '0 14px' }}>Loading…</p>}
+        {list.rows && !rows.length && <Empty title={`No ${w.title.toLowerCase()} here`}>{search ? 'Nothing matches that search.' : `Change the filter, or create a new ${w.one}.`}</Empty>}
       </div>
+      <ShowMore list={list} noun="orders" />
     </Page>
   );
 }

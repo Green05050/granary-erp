@@ -1,6 +1,10 @@
 import { Fragment, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Empty, ExportButton, Field, Loading, Modal, MoneyInput, Page, Status, api, date, dec, pct, qty, useAction, useApi, useApp, useCan, useFmt } from '../lib';
+import {
+  Empty, ExportButton, Field, Loading, Modal, MoneyInput, Page, SearchBox, ShowMore, Status, api, date, dec, pct, qty,
+  useAction, useApi, useApp, useCan, useFmt, usePaged,
+} from '../lib';
+import { Grade } from './Suppliers';
 
 const avgCost = (p: any) => (p.on_hand > 0 ? p.stock_value / p.on_hand : p.purchase_price);
 const isLow = (p: any) => p.kind === 'stock' && p.reorder_point > 0 && p.on_hand + p.on_order < p.reorder_point;
@@ -188,6 +192,10 @@ export function ProductDetail() {
 
       {data.plan && <DemandPanel plan={data.plan} />}
 
+      {!p.manufactured && (data.sourcing || can('purchasing', 'stock')) && (
+        <Sources product={p} sourcing={data.sourcing} onChanged={reload} />
+      )}
+
       {stock && (
         <div className="section">
           <h2>Stock card</h2>
@@ -244,21 +252,26 @@ function AdjustModal({ product, onClose, onDone }: any) {
 }
 
 export function Movements() {
-  const { data, error } = useApi<any[]>('/stock/moves');
+  const [search, setSearch] = useState('');
+  const list = usePaged(`/stock/moves?q=${encodeURIComponent(search)}`, 100);
   const { money } = useFmt();
-  if (!data) return <Loading error={error} />;
+  const rows = list.rows ?? [];
   return (
-    <Page title="Stock movements" sub="The latest 300 lines of the stock ledger"
-      actions={<ExportButton name="stock-movements" rows={() => [
-        ['Date', 'SKU', 'Product', 'What happened', 'Document', 'Quantity', 'Value'],
-        ...data.map((m) => [m.date, m.sku, m.product_name, moveLabel[m.ref_type] ?? m.ref_type, m.ref_number, m.qty, dec(m.value)]),
-      ]} />}
+    <Page title="Stock movements" sub={list.rows ? `${list.total} lines in the stock ledger${search ? ' match' : ''}` : undefined}
+      actions={<>
+        <SearchBox onSearch={setSearch} label="Search by product or document" />
+        <ExportButton name="stock-movements" rows={async () => [
+          ['Date', 'SKU', 'Product', 'What happened', 'Document', 'Quantity', 'Value'],
+          ...(await list.all()).map((m) => [m.date, m.sku, m.product_name, moveLabel[m.ref_type] ?? m.ref_type, m.ref_number, m.qty, dec(m.value)]),
+        ]} />
+      </>}
       hint={<><b>This is the stock ledger.</b> Stock never changes by someone typing a new number. It changes only by a movement, and each movement names the document that caused it, so the quantity on hand can always be explained.</>}>
+      {list.error && <div className="error">{list.error}</div>}
       <div className="sheet">
         <table className="ledger">
           <thead><tr><th>Date</th><th>Product</th><th>What happened</th><th>Document</th><th className="r">Quantity</th><th className="r">Value</th></tr></thead>
           <tbody>
-            {data.map((m) => (
+            {rows.map((m) => (
               <tr key={m.id}>
                 <td className="nowrap">{date(m.date)}</td>
                 <td><Link to={`/inventory/products/${m.product_id}`}>{m.product_name}</Link></td>
@@ -270,8 +283,9 @@ export function Movements() {
             ))}
           </tbody>
         </table>
-        {!data.length && <Empty title="No stock has moved yet" />}
+        {list.rows && !rows.length && <Empty title={search ? 'Nothing matches that search' : 'No stock has moved yet'} />}
       </div>
+      <ShowMore list={list} noun="movements" />
     </Page>
   );
 }
@@ -288,6 +302,13 @@ function Spark({ weekly, forecast }: { weekly: number[]; forecast: number }) {
   );
 }
 
+const METHOD_NOTES: Record<string, string> = {
+  naive: 'Next week will be the same as last week',
+  moving_average: 'The average of the last four weeks',
+  smoothing: 'A weighted average where recent weeks count for more',
+  holt: 'Smoothing that also follows a trend up or down',
+};
+
 const coverText = (days: number | null) => (days == null ? 'No demand' : days > 365 ? 'Over a year' : `${days} days`);
 
 /** On a product page: twelve weeks of demand, the forecast, and how the suggested reorder point is worked out. */
@@ -303,8 +324,8 @@ function DemandPanel({ plan }: { plan: any }) {
     <div className="section">
       <h2>Demand and forecast</h2>
       <p className="lead">
-        Demand is what was delivered to customers or used in production each week, less anything returned. The forecast weights recent
-        weeks more heavily (exponential smoothing, weight {plan.alpha}).
+        Demand is what was delivered to customers or used in production each week, less anything returned. Four forecasting methods
+        are tested on this history, and the one that would have predicted it best is used. Here that is <b>{plan.method_label.toLowerCase()}</b>.
       </p>
       <div className="cols wide-left">
         <div className="sheet">
@@ -334,6 +355,25 @@ function DemandPanel({ plan }: { plan: any }) {
           <div><dt>Suggested reorder point</dt><dd className="big">{qty(s.reorder_point)}<small>now set to {qty(plan.reorder_point)}</small></dd></div>
         </dl>
       </div>
+      <div className="sheet" style={{ marginTop: 12, maxWidth: 640 }}>
+        <table className="ledger">
+          <thead><tr><th>Method</th><th className="r">Typical miss a week</th><th className="r">Its forecast</th><th /></tr></thead>
+          <tbody>
+            {plan.scores.map((m: any) => (
+              <tr key={m.method} className={m.method === plan.method ? 'total' : ''}>
+                <td>{m.label}<div className="small muted">{METHOD_NOTES[m.method]}</div></td>
+                <td className="r">{qty(m.error)}</td>
+                <td className="r">{qty(m.forecast)}</td>
+                <td>{m.method === plan.method && <Status value="ok" label="Used" />}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="lead" style={{ marginTop: 12 }}>
+        The miss is measured by forecasting each past week from the weeks before it and comparing with what happened. A more complicated
+        method has to beat a simpler one by a clear margin to be chosen, because with only twelve weeks of history a small win is usually luck.
+      </p>
       <p className="lead" style={{ marginTop: 12 }}>
         <b>How the suggestion is worked out:</b> about {qty(leadDemand)} {plan.uom} will sell during the {plan.lead_time_days}-day wait for a delivery.
         Add {qty(s.safety_stock)} of safety stock, sized so stock lasts in {Math.round(plan.service_level * 100)}% of order cycles given how much demand
@@ -435,14 +475,14 @@ function Planning() {
         )}
         {mine && <button className="btn" onClick={() => setPicked(Object.fromEntries(changed.map((r) => [r.id, true])))}>Select the {changed.length} that differ</button>}
         <ExportButton name="demand-forecast" rows={() => [
-          ['SKU', 'Product', 'Forecast per week', 'Forecast error', 'Lead time days', 'Safety stock', 'Current reorder point', 'Suggested reorder point', 'Suggested order quantity', 'Days of cover', ...data[0].weekly.map((_: number, i: number) => `Week -${12 - i}`)],
-          ...data.map((r) => [r.sku, r.name, r.forecast, r.error, r.lead_time_days, r.suggested.safety_stock, r.reorder_point, r.suggested.reorder_point, r.suggested.reorder_qty, r.suggested.cover_days ?? '', ...r.weekly]),
+          ['SKU', 'Product', 'Forecast per week', 'Forecast error', 'Method', 'Lead time days', 'Safety stock', 'Current reorder point', 'Suggested reorder point', 'Suggested order quantity', 'Days of cover', ...data[0].weekly.map((_: number, i: number) => `Week -${12 - i}`)],
+          ...data.map((r) => [r.sku, r.name, r.forecast, r.error, r.method_label, r.lead_time_days, r.suggested.safety_stock, r.reorder_point, r.suggested.reorder_point, r.suggested.reorder_qty, r.suggested.cover_days ?? '', ...r.weekly]),
         ]} />
         <span className="muted small">Planned for a {Math.round((data[0]?.service_level ?? 0.95) * 100)}% service level, ordering {data[0]?.cover_days ?? 28} days of demand at a time.</span>
       </p>
       <div className="sheet">
         <table className="ledger">
-          <thead><tr><th /><th>Product</th><th>Last 12 weeks</th><th className="r">Forecast a week</th><th className="r">Lead time</th><th className="r">Safety stock</th><th className="r">Reorder point</th><th className="r">Order quantity</th><th className="r">Stock will last</th></tr></thead>
+          <thead><tr><th /><th>Product</th><th>Last 12 weeks</th><th className="r">Forecast a week</th><th>Method</th><th className="r">Lead time</th><th className="r">Safety stock</th><th className="r">Reorder point</th><th className="r">Order quantity</th><th className="r">Stock will last</th></tr></thead>
           <tbody>
             {data.map((r) => (
               <tr key={r.id}>
@@ -450,6 +490,7 @@ function Planning() {
                 <td><Link to={`/inventory/products/${r.id}`}>{r.name}</Link><div className="small muted">{r.sku}</div></td>
                 <td><Spark weekly={r.weekly} forecast={r.forecast} /></td>
                 <td className="r nowrap">{qty(r.forecast)} <span className="muted small">± {qty(r.error)}</span></td>
+                <td className="small">{r.method_label}</td>
                 <td className="r nowrap">{r.lead_time_days} days</td>
                 <td className="r">{qty(r.suggested.safety_stock)}</td>
                 <td className="r nowrap">{r.suggested.reorder_point === r.reorder_point ? qty(r.reorder_point) : <><span className="muted">{qty(r.reorder_point)} to</span> <b>{qty(r.suggested.reorder_point)}</b></>}</td>
@@ -462,5 +503,81 @@ function Planning() {
         {!data.length && <Empty title="No stock products yet" />}
       </div>
     </>
+  );
+}
+
+// ---------- Suppliers and prices for one product ----------
+
+function Sources({ product, sourcing, onChanged }: { product: any; sourcing: any; onChanged: () => void }) {
+  const { money } = useFmt();
+  const can = useCan();
+  const app = useApp();
+  const [edit, setEdit] = useState(false);
+  const { run, busy, error } = useAction();
+  const options: any[] = sourcing?.options ?? [];
+  const use = (o: any) => run(() => api.post(`/products/${product.id}/sources/use`, { supplier_id: o.supplier_id }), () => { app.toast(`${product.name} will now be bought from ${o.supplier_name}`); onChanged(); });
+  return (
+    <div className="section">
+      <h2>Suppliers and prices</h2>
+      <p className="lead">
+        Who can supply this, at what price and how quickly. The score comes from each supplier's delivery record.{' '}
+        {sourcing && options.length > 1 && <>Recommended: <b>{options.find((o) => o.recommended)?.supplier_name}</b>. {sourcing.reason}</>}
+      </p>
+      {error && <div className="error">{error}</div>}
+      <div className="sheet" style={{ maxWidth: 760 }}>
+        {options.length > 0 && (
+          <table className="ledger">
+            <thead><tr><th>Supplier</th><th className="r">Price</th><th className="r">Lead time</th><th>Record</th><th /></tr></thead>
+            <tbody>
+              {options.map((o) => (
+                <tr key={o.supplier_id}>
+                  <td><Link to={`/partners/${o.supplier_id}`}>{o.supplier_name}</Link>{o.current && <div className="small muted">Bought from here now</div>}</td>
+                  <td className="r nowrap">{money(o.price)}</td>
+                  <td className="r nowrap">{o.lead_time_days} days</td>
+                  <td className="nowrap"><Grade score={o.score} grade={o.grade} /></td>
+                  <td className="r">{!o.current && can('purchasing') && <button className="btn link" disabled={busy} onClick={() => use(o)}>Buy from here</button>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {!options.length && <Empty title="No supplier prices on file">Add the suppliers that can provide this product to compare them.</Empty>}
+      </div>
+      {can('purchasing', 'stock') && <p><button className="btn" onClick={() => setEdit(true)}>Edit suppliers and prices</button></p>}
+      {edit && <SourcesModal product={product} options={options} onClose={() => setEdit(false)} onSaved={() => { setEdit(false); onChanged(); }} />}
+    </div>
+  );
+}
+
+function SourcesModal({ product, options, onClose, onSaved }: { product: any; options: any[]; onClose: () => void; onSaved: () => void }) {
+  const { data: suppliers } = useApi<any[]>('/partners?kind=supplier');
+  const [rows, setRows] = useState<any[]>(options.length ? options.map((o) => ({ supplier_id: o.supplier_id, price: o.price, lead_time_days: String(o.lead_time_days) })) : [{ supplier_id: '', price: product.purchase_price, lead_time_days: String(product.lead_time_days ?? 7) }]);
+  const { run, busy, error } = useAction();
+  const set = (i: number, patch: any) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  return (
+    <Modal title={`Suppliers for ${product.name}`} wide onClose={onClose}
+      footer={<><button className="btn" onClick={onClose}>Cancel</button>
+        <button className="btn primary" disabled={busy} onClick={() => run(() => api.put(`/products/${product.id}/sources`, { sources: rows.filter((r) => r.supplier_id) }), () => onSaved())}>Save suppliers</button></>}>
+      {error && <div className="error">{error}</div>}
+      <table className="ledger lines">
+        <thead><tr><th>Supplier</th><th className="r" style={{ width: 120 }}>Price per {product.uom}</th><th className="r" style={{ width: 110 }}>Lead time, days</th><th /></tr></thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i}>
+              <td>
+                <select value={r.supplier_id} onChange={(e) => set(i, { supplier_id: e.target.value })} aria-label="Supplier">
+                  <option value="">Choose a supplier</option>
+                  {(suppliers ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+              </td>
+              <td><MoneyInput value={r.price} onChange={(v) => set(i, { price: v })} aria-label="Price" /></td>
+              <td><input className="num" inputMode="numeric" value={r.lead_time_days} onChange={(e) => set(i, { lead_time_days: e.target.value })} aria-label="Lead time in days" /></td>
+              <td className="r"><button className="btn link" onClick={() => setRows(rows.filter((_, j) => j !== i))}>Remove</button></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p><button className="btn" onClick={() => setRows([...rows, { supplier_id: '', price: 0, lead_time_days: '7' }])}>Add a supplier</button></p>
+    </Modal>
   );
 }

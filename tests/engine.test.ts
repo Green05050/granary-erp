@@ -5,9 +5,10 @@ import {
   adjustStock, completeWorkOrder, confirmOrder, createOrder, createWorkOrder, creditInvoice, invoiceOrder, owing, payInvoice, postJournal, shipOrder,
 } from '../worker/core/engine';
 import { forecastDemand, planStock } from '../worker/core/forecast';
+import { MrpInput, planMrp } from '../worker/core/mrp';
 import { buildCompany } from '../worker/seed';
 
-const company = { name: 'Test Co', currency: 'GBP', locale: 'en-GB', tax_name: 'VAT', tax_number: '', address: '', demo: false, service_level: 0.95, cover_days: 28 };
+const company = { name: 'Test Co', currency: 'GBP', locale: 'en-GB', tax_name: 'VAT', tax_number: '', address: '', demo: false, service_level: 0.95, cover_days: 28, lock_date: '' };
 
 function setup() {
   const ctx = buildCompany(company, 0.2, '2026-06-30');
@@ -225,8 +226,10 @@ describe('forecast', () => {
 
   it('weights recent weeks when demand is climbing, and copes with no demand', () => {
     const rising = forecastDemand([5, 6, 8, 9, 11, 13, 14, 16, 18, 19, 21, 23]);
-    expect(rising.alpha).toBeGreaterThanOrEqual(0.7);
-    expect(rising.weekly).toBeGreaterThan(18);
+    expect(rising.method).toBe('holt'); // a steady climb is exactly what the trend method is for
+    expect(rising.weekly).toBeGreaterThan(22);
+    expect(rising.scores.map((s) => s.method).sort()).toEqual(['holt', 'moving_average', 'naive', 'smoothing']);
+    expect(rising.scores[0].error).toBeLessThanOrEqual(rising.scores[3].error);
     const none = forecastDemand(Array(12).fill(0));
     expect(none.weekly).toBe(0);
     expect(planStock(none, { on_hand: 4, lead_time_days: 7 }, { service_level: 0.95, cover_days: 28 })).toEqual({ safety_stock: 0, reorder_point: 0, reorder_qty: 0, cover_days: null });
@@ -275,5 +278,123 @@ describe('demo company', () => {
       statements: ctx.statements().length, bank: gl.bal('bank') / 100, sales: -gl.bal('sales') / 100, cogs: gl.bal('cogs') / 100,
       ar: gl.bal('ar') / 100, ap: -gl.bal('ap') / 100, grni: -gl.bal('grni') / 100, stock: (stock(0) + stock(1)) / 100, seq: ctx.seq,
     });
+  });
+});
+
+describe('forecast methods', () => {
+  it('scores all four methods and lists the best first', () => {
+    const f = forecastDemand([12, 9, 14, 10, 11, 13, 8, 12, 10, 13, 9, 12]);
+    expect(f.scores).toHaveLength(4);
+    for (let i = 1; i < f.scores.length; i++) expect(f.scores[i].error).toBeGreaterThanOrEqual(f.scores[i - 1].error);
+    // Flat demand with noise: an average beats copying last week, and there is no trend to follow.
+    expect(['moving_average', 'smoothing']).toContain(f.method);
+    expect(f.weekly).toBeGreaterThan(9.5);
+    expect(f.weekly).toBeLessThan(12.5);
+    const naive = f.scores.find((s) => s.method === 'naive')!;
+    expect(naive.error).toBeGreaterThan(f.error);
+    expect(naive.forecast).toBe(12);
+  });
+
+  it('catches up after a step change and never forecasts below zero', () => {
+    const stepped = forecastDemand([10, 10, 10, 10, 10, 10, 30, 30, 30, 30, 30, 30]);
+    expect(stepped.weekly).toBeGreaterThan(27);
+    const falling = forecastDemand([40, 36, 31, 27, 22, 18, 13, 9, 5, 2, 0, 0]);
+    expect(falling.weekly).toBeGreaterThanOrEqual(0);
+    for (const s of falling.scores) expect(s.forecast).toBeGreaterThanOrEqual(0);
+    expect(() => forecastDemand([5, 5])).not.toThrow(); // too little history to score: still gives an answer
+    expect(forecastDemand([5, 5]).weekly).toBe(5);
+  });
+});
+
+describe('production planning (MRP)', () => {
+  const item = (id: string, extra: Partial<MrpInput> = {}): MrpInput => ({
+    id, sku: id, name: id, uom: 'each', manufactured: false, supplier_name: null, on_hand: 0, safety_stock: 0, lot_size: 1,
+    lead_time_days: 0, weekly_demand: 0, scheduled: Array(6).fill(0), components: [], ...extra,
+  });
+
+  it('plans a batch whenever stock would fall below the safety level', () => {
+    const { rows, actions } = planMrp([item('BAG', { manufactured: true, on_hand: 10, safety_stock: 5, lot_size: 10, weekly_demand: 4 })], 6);
+    expect(rows[0].projected).toEqual([6, 12, 8, 14, 10, 6]);
+    expect(rows[0].planned).toEqual([0, 10, 0, 10, 0, 0]);
+    expect(actions.map((a) => [a.type, a.qty, a.due_week])).toEqual([['make', 10, 1], ['make', 10, 3]]);
+  });
+
+  it('counts what is already on order before proposing more', () => {
+    const scheduled = [0, 20, 0, 0, 0, 0];
+    const { rows, actions } = planMrp([item('BAG', { on_hand: 10, safety_stock: 5, lot_size: 10, weekly_demand: 4, scheduled })], 6);
+    expect(rows[0].planned).toEqual([0, 0, 0, 0, 0, 0]);
+    expect(rows[0].projected).toEqual([6, 22, 18, 14, 10, 6]);
+    expect(actions).toHaveLength(0);
+  });
+
+  it('passes demand down the bill of materials and orders a lead time ahead', () => {
+    const { rows, actions } = planMrp([
+      // Listed child first on purpose: the plan must still work out the parent first.
+      item('BEANS', { on_hand: 3, lot_size: 25, lead_time_days: 14 }),
+      item('BAG', { manufactured: true, on_hand: 12, safety_stock: 2, lot_size: 20, lead_time_days: 7, weekly_demand: 5, components: [{ id: 'BEANS', qty: 0.3 }] }),
+    ], 6);
+    const bag = rows.find((r) => r.id === 'BAG')!, beans = rows.find((r) => r.id === 'BEANS')!;
+    expect([bag.level, beans.level]).toEqual([0, 1]);
+    expect(bag.planned).toEqual([0, 0, 20, 0, 0, 0]);            // 12, 7, 2, then -3 without a run
+    expect(beans.dependent).toEqual([0, 6, 0, 0, 0, 0]);         // 20 bags x 0.3 kg, a week before the bags are due
+    expect(beans.planned).toEqual([0, 25, 0, 0, 0, 0]);
+    const buy = actions.find((a) => a.type === 'buy')!;
+    expect([buy.qty, buy.due_week, buy.start_week, buy.late]).toEqual([25, 1, 0, true]); // two weeks' lead, needed next week
+    const make = actions.find((a) => a.type === 'make')!;
+    expect([make.start_week, make.due_week, make.late]).toEqual([1, 2, false]);
+  });
+
+  it('handles three levels: a gift box made from bags made from beans', () => {
+    const { rows } = planMrp([
+      item('GIFT', { manufactured: true, lot_size: 10, weekly_demand: 3, components: [{ id: 'BAG', qty: 3 }] }),
+      item('BAG', { manufactured: true, lot_size: 30, components: [{ id: 'BEANS', qty: 0.25 }] }),
+      item('BEANS', { lot_size: 10 }),
+    ], 4);
+    const by = Object.fromEntries(rows.map((r) => [r.id, r]));
+    expect(by.BEANS.level).toBe(2);
+    expect(by.GIFT.planned[0]).toBe(10);
+    expect(by.BAG.dependent[0]).toBe(30);
+    expect(by.BAG.planned[0]).toBe(30);
+    expect(by.BEANS.dependent[0]).toBe(7.5);
+    expect(by.BEANS.planned[0]).toBe(10);
+  });
+});
+
+describe('controls', () => {
+  const entry = (ctx: Ctx, date: string) => postJournal(ctx, date, 'Rent', { ref_type: 'manual', ref_id: null, ref_number: null },
+    [{ account_id: ctx.roles.expense_default, debit: 100 }, { account_id: ctx.roles.bank, credit: 100 }]);
+
+  it('refuses anything dated on or before the lock date', () => {
+    const { ctx, add } = setup();
+    ctx.lockDate = '2026-03-31';
+    expect(() => entry(ctx, '2026-03-31')).toThrow(/closed|lock/i);
+    expect(() => entry(ctx, '2026-02-10')).toThrow(/closed|lock/i);
+    expect(() => entry(ctx, '2026-04-01')).not.toThrow();
+    const p = add('WIDGET');
+    expect(() => adjustStock(ctx, p, 5, '2026-03-01', 'Count', 100)).toThrow(/closed|lock/i);
+    expect(p.on_hand).toBe(0);
+  });
+
+  it('refuses dates that are plainly wrong', () => {
+    const { ctx } = setup(); // today is 2026-06-30
+    expect(() => entry(ctx, '1999-12-31')).toThrow(/past/);
+    expect(() => entry(ctx, '2028-01-01')).toThrow(/year away/);
+    expect(() => entry(ctx, '2027-06-01')).not.toThrow();
+  });
+
+  it('puts a staleness check first, so a save based on old data is cancelled whole', () => {
+    const { ctx } = setup();
+    ctx.statements();                 // what building the company queued; a real save starts from a fresh read
+    const fresh = new Ctx(ctx.roles, { _v: 7 }, ctx.taxRates, new Map()); // as loadCtx builds one after reading
+    fresh.today = '2026-06-30';
+    fresh.loadedSeq = '{"_v":7}';
+    expect(fresh.guard).toBe(true);
+    expect(fresh.statements()).toHaveLength(0); // nothing changed, nothing to guard
+    entry(fresh, '2026-06-01');
+    const sql = fresh.statements();
+    expect(sql[0].sql).toMatch(/^INSERT INTO commit_guard/);
+    expect(sql[0].args).toEqual(['{"_v":7}']);
+    const counters = JSON.parse(sql[sql.length - 1].args[0] as string);
+    expect(counters._v).toBe(8); // the next save will see that this one happened
   });
 });

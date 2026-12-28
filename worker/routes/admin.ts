@@ -2,23 +2,33 @@
 import { Hono } from 'hono';
 import {
   ROLE_LABELS, ROLE_PERMISSIONS, checkPassword, createUser, demoUserStatements, endSession, hashPassword, listUsers, login,
-  startSession, verifyPassword,
+  startSession, throttle, verifyPassword,
 } from '../auth';
 import { AppError, Row, uid } from '../core/ctx';
 import { adjustStock } from '../core/engine';
 import { SERVICE_LEVELS } from '../core/forecast';
-import { all, commit, first, loadCtx, need, today } from '../db';
+import { all, clip, commit, commitInChunks, dateOr, first, loadCtx, need, today } from '../db';
 import { AppEnv, Ctxt, audit, body, can } from '../http';
 import { BUSINESS_TABLES, Company, USER_TABLES, buildCompany } from '../seed';
 
 export const admin = new Hono<AppEnv>();
 
 const isSecure = (c: Ctxt) => new URL(c.req.url).protocol === 'https:';
+/** Cloudflare puts the visitor's address in this header. Local development has none. */
+const visitor = (c: Ctxt) => c.req.header('cf-connecting-ip') ?? 'local';
 const wipe = (db: D1Database, tables: string[]) => db.batch(tables.map((t) => db.prepare(`DELETE FROM ${t}`)));
+const text = (v: unknown) => (v == null ? '' : String(v).trim());
 
 async function getCompany(db: D1Database): Promise<Company | null> {
   const row = await first(db, "SELECT value FROM settings WHERE key='company'");
   return row ? JSON.parse(row.value) : null;
+}
+
+/** Books can only be closed up to today: a lock date in the future would stop all new work. */
+function lockDate(v: unknown): string {
+  const d = dateOr(v);
+  if (d > today()) throw new AppError('The lock date cannot be in the future.');
+  return d;
 }
 
 function companyFrom(b: Row, base?: Company): Company {
@@ -30,9 +40,10 @@ function companyFrom(b: Row, base?: Company): Company {
     locale: String(b.locale || base?.locale || 'en-GB'),
     tax_name: String(b.tax_name || base?.tax_name || 'VAT'),
     // The demo company's details are made up.
-    tax_number: String(b.tax_number ?? base?.tax_number ?? (demo ? 'GB 000 0000 00' : '')),
-    address: String(b.address ?? base?.address ?? (demo ? 'Unit 4, Harbour Lane Trading Estate\nBristol' : '')),
+    tax_number: clip(b.tax_number ?? base?.tax_number ?? (demo ? 'GB 000 0000 00' : ''), 'Tax number', 40),
+    address: clip(b.address ?? base?.address ?? (demo ? 'Unit 4, Harbour Lane Trading Estate\nBristol' : ''), 'Address', 400),
     demo,
+    lock_date: b.lock_date === undefined ? base?.lock_date ?? '' : b.lock_date ? lockDate(b.lock_date) : '',
     service_level: SERVICE_LEVELS[String(level)] ? level : 0.95,
     cover_days: Math.min(180, Math.max(7, Math.round(Number(b.cover_days ?? base?.cover_days ?? 28)) || 28)),
   };
@@ -45,7 +56,7 @@ async function rebuild(db: D1Database, company: Company, standardRate: number) {
     db.prepare('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE is_demo = 1)'),
     db.prepare('DELETE FROM users WHERE is_demo = 1'),
   ]);
-  await commit(db, buildCompany(company, standardRate, today()), 90);
+  await commitInChunks(db, buildCompany({ ...company, lock_date: '' }, standardRate, today()));
   if (company.demo) await db.batch(demoUserStatements(db));
 }
 
@@ -79,6 +90,7 @@ admin.get('/bootstrap', async (c) => {
 admin.post('/setup', async (c) => {
   const db = c.env.DB;
   if (await getCompany(db)) throw new AppError('This system is already set up. The owner can start again from Settings.', 409);
+  await throttle(db, visitor(c));
   const b = await body(c);
   const rate = Number(b.tax_rate ?? 20) / 100;
   if (!(rate >= 0 && rate < 1)) throw new AppError('Tax rate must be between 0 and 99.');
@@ -96,7 +108,8 @@ admin.post('/setup', async (c) => {
 
 admin.post('/auth/login', async (c) => {
   const b = await body(c);
-  const user = await login(c.env.DB, b.email, b.password);
+  await throttle(c.env.DB, visitor(c));
+  const user = await login(c.env.DB, b.email, b.password, visitor(c));
   c.header('Set-Cookie', await startSession(c.env.DB, user.id, isSecure(c)));
   c.set('user', user);
   audit(c, 'Signed in');
@@ -108,6 +121,7 @@ admin.post('/auth/demo', async (c) => {
   const b = await body(c);
   const company = await getCompany(c.env.DB);
   if (!company?.demo) throw new AppError('Demo sign-in is only available on the demo company.', 403);
+  await throttle(c.env.DB, visitor(c));
   const row = await first(c.env.DB, 'SELECT * FROM users WHERE is_demo = 1 AND active = 1 AND role = ?', String(b.role));
   if (!row) throw new AppError('That demo role does not exist.', 404);
   c.header('Set-Cookie', await startSession(c.env.DB, row.id, isSecure(c)));
@@ -141,7 +155,7 @@ admin.post('/admin/rebuild', async (c) => {
   const demo = !!b.demo;
   // Keep the currency and planning settings; swap the identity between the made-up demo company and the real one.
   const company = demo
-    ? companyFrom({ name: 'Harbour Lane Provisions Ltd', demo: true, tax_number: 'GB 000 0000 00', address: 'Unit 4, Harbour Lane Trading Estate\nBristol' }, current)
+    ? companyFrom({ name: 'Harbour Lane Coffee Roasters Ltd', demo: true, tax_number: 'GB 000 0000 00', address: 'Unit 4, Harbour Lane Trading Estate\nBristol' }, current)
     : companyFrom({ name: b.name, demo: false, tax_number: current.demo ? '' : current.tax_number, address: current.demo ? '' : current.address }, current);
   const rate = Number(b.tax_rate ?? 20) / 100;
   if (!(rate >= 0 && rate < 1)) throw new AppError('Tax rate must be between 0 and 99.');
@@ -236,7 +250,6 @@ admin.put('/tax-codes/:id', async (c) => {
 // wrong nothing is saved, and the reply lists each problem with its row number.
 
 const MAX_ROWS = 1000;
-const text = (v: unknown) => (v == null ? '' : String(v).trim());
 const money = (v: unknown, label: string) => {
   if (text(v) === '') return 0;
   const n = Number(text(v).replace(/[^0-9.-]/g, ''));

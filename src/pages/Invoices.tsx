@@ -2,42 +2,39 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
-  Empty, ExportButton, Field, Loading, Modal, MoneyInput, Page, Status, Trace, api, date, dec, docName, invoiceStatus, owing, pct, qty,
-  useAction, useApi, useApp, useCan, useFmt,
+  Empty, ExportButton, Field, Loading, Modal, MoneyInput, Page, SearchBox, ShowMore, Status, Trace, api, date, dec, docName, invoiceStatus, owing, pct, qty,
+  useAction, useApi, useApp, useCan, useFmt, usePaged,
 } from '../lib';
 
 export function Invoices({ kind }: { kind: 'invoice' | 'bill' }) {
-  const { data, error } = useApi(`/invoices?kind=${kind}`);
   const [filter, setFilter] = useState('open');
+  const [search, setSearch] = useState('');
+  const list = usePaged(`/invoices?kind=${kind}&status=${filter}&q=${encodeURIComponent(search)}`);
   const { money } = useFmt();
   const nav = useNavigate();
   const sale = kind === 'invoice';
-  if (!data) return <Loading error={error} />;
-  const rows = data.rows.filter((i: any) =>
-    filter === 'all' ? true
-      : filter === 'open' ? i.status === 'open'
-      : filter === 'overdue' ? i.status === 'open' && !i.is_credit && i.due_date < data.today
-      : filter === 'credits' ? i.is_credit
-      : i.status === 'paid');
-  const outstanding = rows.reduce((s: number, i: any) => s + i.owing, 0);
+  const rows = list.rows ?? [];
+  const today = list.extra.today ?? '';
   return (
     <Page
       title={sale ? 'Customer invoices' : 'Supplier bills'}
-      sub={filter !== 'paid' && rows.length ? `${money(outstanding)} outstanding across ${rows.length} documents` : undefined}
+      sub={filter !== 'paid' && list.total ? `${money(list.extra.outstanding)} outstanding across ${list.total} documents` : undefined}
       actions={<>
+        <SearchBox onSearch={setSearch} label={`Search by number, order or ${sale ? 'customer' : 'supplier'}`} />
         <select value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter" style={{ width: 'auto' }}>
           <option value="open">Unpaid</option><option value="overdue">Overdue</option><option value="paid">Paid</option>
           <option value="credits">{sale ? 'Credit notes' : 'Supplier credits'}</option><option value="all">All</option>
         </select>
-        <ExportButton name={sale ? 'invoices' : 'bills'} rows={() => [
+        <ExportButton name={sale ? 'invoices' : 'bills'} rows={async () => [
           ['Number', 'Type', 'Date', 'Due', sale ? 'Customer' : 'Supplier', 'Order', 'Subtotal', 'Tax', 'Total', 'Owing', 'Status'],
-          ...rows.map((i: any) => [i.number, docName(i), i.date, i.due_date, i.partner_name, i.order_number, dec(i.subtotal), dec(i.tax), dec(i.total), dec(i.owing), invoiceStatus(i, data.today)]),
+          ...(await list.all()).map((i: any) => [i.number, docName(i), i.date, i.due_date, i.partner_name, i.order_number, dec(i.subtotal), dec(i.tax), dec(i.total), dec(i.owing), invoiceStatus(i, today)]),
         ]} />
       </>}
       hint={sale
         ? <><b>An invoice is where a sale becomes income.</b> It is created from a sales order once goods are delivered. Until it is paid, the amount sits in Accounts receivable. A posted invoice is never edited: to correct one, you issue a credit note against it.</>
         : <><b>A bill is a supplier's invoice to you.</b> It is recorded against a purchase order once goods are received. Until you pay it, the amount sits in Accounts payable. If goods go back, the supplier's credit reduces what you owe.</>}
     >
+      {list.error && <div className="error">{list.error}</div>}
       <div className="sheet">
         <table className="ledger">
           <thead><tr><th>Number</th><th>Date</th><th>{sale ? 'Customer' : 'Supplier'}</th><th>Order</th><th>Due</th><th className="r">Total</th><th className="r">Owing</th><th>Status</th></tr></thead>
@@ -51,13 +48,15 @@ export function Invoices({ kind }: { kind: 'invoice' | 'bill' }) {
                 <td className="nowrap">{i.is_credit ? '' : date(i.due_date)}</td>
                 <td className={'r' + (i.is_credit ? ' neg' : '')}>{money(i.is_credit ? -i.total : i.total)}</td>
                 <td className={'r' + (i.owing < 0 ? ' neg' : '')}>{money(i.owing)}</td>
-                <td><Status value={invoiceStatus(i, data.today)} /></td>
+                <td><Status value={invoiceStatus(i, today)} /></td>
               </tr>
             ))}
           </tbody>
         </table>
-        {!rows.length && <Empty title="Nothing here">{sale ? 'Invoices are created from a delivered sales order.' : 'Bills are recorded from a received purchase order.'}</Empty>}
+        {!list.rows && !list.error && <p className="muted" style={{ padding: '0 14px' }}>Loading…</p>}
+        {list.rows && !rows.length && <Empty title="Nothing here">{search ? 'Nothing matches that search.' : sale ? 'Invoices are created from a delivered sales order.' : 'Bills are recorded from a received purchase order.'}</Empty>}
       </div>
+      <ShowMore list={list} noun="documents" />
     </Page>
   );
 }

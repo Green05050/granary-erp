@@ -1,25 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, Route, Routes, useLocation } from 'react-router-dom';
-import { AppContext, Boot, Loading, Permission, api } from './lib';
+import { AppContext, Boot, ErrorBoundary, Loading, Permission, api } from './lib';
 import { Login, PasswordModal, Setup } from './pages/Auth';
 import { Dashboard } from './pages/Dashboard';
 import { AccountLedger, Accounts, Journal, Reports } from './pages/Finance';
+import { FinancePlanning } from './pages/FinancePlanning';
 import { Import } from './pages/Import';
 import { InvoiceDetail, Invoices } from './pages/Invoices';
 import { Learn } from './pages/Learn';
 import { OrderDetail, OrderForm, Orders } from './pages/Orders';
 import { PartnerDetail, Partners } from './pages/Partners';
+import { ProductionPlan } from './pages/Plan';
 import { Boms, WorkOrderDetail, WorkOrders } from './pages/Production';
 import { Movements, ProductDetail, Products, Reorder } from './pages/Products';
 import { Settings } from './pages/Settings';
+import { SupplierPerformance } from './pages/Suppliers';
 import { Activity, Users } from './pages/Users';
 
-const NAV: [string, [string, string][]][] = [
+// The last item says who sees the group: Finance is only for roles that may read the company's accounts.
+const NAV: [string, [string, string][], Permission?][] = [
   ['Sales', [['/sales/orders', 'Orders'], ['/sales/invoices', 'Invoices'], ['/sales/customers', 'Customers']]],
-  ['Purchasing', [['/purchasing/orders', 'Orders'], ['/purchasing/bills', 'Bills'], ['/purchasing/suppliers', 'Suppliers']]],
+  ['Purchasing', [['/purchasing/orders', 'Orders'], ['/purchasing/bills', 'Bills'], ['/purchasing/suppliers', 'Suppliers'], ['/purchasing/performance', 'Supplier performance']]],
   ['Inventory', [['/inventory/products', 'Products'], ['/inventory/moves', 'Movements'], ['/inventory/reorder', 'Reorder and forecast']]],
-  ['Production', [['/production/boms', 'Bills of materials'], ['/production/work-orders', 'Work orders']]],
-  ['Finance', [['/finance/accounts', 'Chart of accounts'], ['/finance/journal', 'Journal'], ['/finance/reports', 'Reports']]],
+  ['Production', [['/production/plan', 'Production plan'], ['/production/boms', 'Bills of materials'], ['/production/work-orders', 'Work orders']]],
+  ['Finance', [['/finance/accounts', 'Chart of accounts'], ['/finance/journal', 'Journal'], ['/finance/reports', 'Reports'], ['/finance/planning', 'Budget and cash flow']], 'accounts.read'],
 ];
 
 type Bootstrap = { initialized: boolean; user: Boot['user'] | null; company: any; demo_roles?: any[] } & Partial<Boot>;
@@ -80,7 +84,7 @@ export function App() {
             <span>{boot.company.name}</span>
           </NavLink>
           <NavLink to="/" end className={link}>Dashboard</NavLink>
-          {NAV.map(([group, links]) => (
+          {NAV.filter(([, , needs]) => !needs || can(needs)).map(([group, links]) => (
             <div className="nav-group" key={group}>
               <h2>{group}</h2>
               {links.map(([to, label]) => <NavLink key={to} to={to} className={link}>{label}</NavLink>)}
@@ -108,6 +112,7 @@ export function App() {
           </label>
         </nav>
         <main className="main">
+          <ErrorBoundary key={location.pathname}>
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/sales/orders" element={<Orders kind="sale" />} />
@@ -121,11 +126,13 @@ export function App() {
             <Route path="/invoices/:id" element={<InvoiceDetail />} />
             <Route path="/sales/customers" element={<Partners kind="customer" />} />
             <Route path="/purchasing/suppliers" element={<Partners kind="supplier" />} />
+            <Route path="/purchasing/performance" element={<SupplierPerformance />} />
             <Route path="/partners/:id" element={<PartnerDetail />} />
             <Route path="/inventory/products" element={<Products />} />
             <Route path="/inventory/products/:id" element={<ProductDetail />} />
             <Route path="/inventory/moves" element={<Movements />} />
             <Route path="/inventory/reorder" element={<Reorder />} />
+            <Route path="/production/plan" element={<ProductionPlan />} />
             <Route path="/production/boms" element={<Boms />} />
             <Route path="/production/work-orders" element={<WorkOrders />} />
             <Route path="/production/work-orders/:id" element={<WorkOrderDetail />} />
@@ -133,6 +140,7 @@ export function App() {
             <Route path="/finance/accounts/:id" element={<AccountLedger />} />
             <Route path="/finance/journal" element={<Journal />} />
             <Route path="/finance/reports" element={<Reports />} />
+            <Route path="/finance/planning" element={<FinancePlanning />} />
             <Route path="/learn" element={<Learn />} />
             <Route path="/import" element={<Import />} />
             <Route path="/users" element={<Users />} />
@@ -140,6 +148,7 @@ export function App() {
             <Route path="/settings" element={<Settings />} />
             <Route path="*" element={<p>That page does not exist. <NavLink to="/">Back to the dashboard</NavLink></p>} />
           </Routes>
+          </ErrorBoundary>
         </main>
       </div>
       {password && <PasswordModal onClose={() => setPassword(false)} />}

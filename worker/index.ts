@@ -13,6 +13,11 @@ const app = new Hono<AppEnv>().basePath('/api');
 app.onError((err, c) => {
   if (err instanceof AppError) return c.json({ error: err.message }, err.status as 400);
   const msg = String((err as Error).message ?? err);
+  // Two people changed things at the same moment and this save lost the race (see Ctx.statements).
+  // Nothing was written, so it is safe to repeat; the screens retry once by themselves.
+  if (msg.includes('stale_read')) {
+    return c.json({ error: 'Someone else saved a change at the same moment. Nothing was lost; try again.', retry: true }, 409);
+  }
   if (msg.includes('UNIQUE constraint failed')) {
     const field = msg.match(/failed: \w+\.(\w+)/)?.[1] ?? 'value';
     return c.json({ error: `That ${field} is already in use.` }, 409);
@@ -39,6 +44,11 @@ app.use('*', async (c, next) => {
   if (!c.get('user') && !PUBLIC.has(c.req.path)) return c.json({ error: 'Sign in to continue.' }, 401);
 
   await next();
+
+  // API replies hold business data: never cache them, never let a browser guess their type.
+  c.header('Cache-Control', 'no-store');
+  c.header('X-Content-Type-Options', 'nosniff');
+  c.header('Referrer-Policy', 'same-origin');
 
   // The audit trail: one line for each change that succeeded.
   const entry = c.get('audit');

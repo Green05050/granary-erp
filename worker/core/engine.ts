@@ -20,9 +20,26 @@ import { AppError, Ctx, Row, addDays, round3, uid } from './ctx';
 export type JournalLine = { account_id: string; debit?: number; credit?: number; partner_id?: string | null };
 type Ref = { ref_type: string; ref_id: string | null; ref_number: string | null; root_type?: string | null; root_id?: string | null };
 
+// ---------- Dates ----------
+
+/** Refuses dates that are plainly wrong. Orders use this; postings use checkPostingDate. */
+export function checkDate(ctx: Ctx, date: string) {
+  if (date < '2000-01-01') throw new AppError('That date is too far in the past.');
+  if (ctx.today && date > addDays(ctx.today, 366)) throw new AppError('That date is more than a year away.');
+}
+
+/** Anything that reaches the ledgers must also fall after the lock date: closed books stay closed. */
+export function checkPostingDate(ctx: Ctx, date: string) {
+  checkDate(ctx, date);
+  if (ctx.lockDate && date <= ctx.lockDate) {
+    throw new AppError(`The books are closed up to ${ctx.lockDate}. Use a later date, or ask the owner to reopen the period.`);
+  }
+}
+
 // ---------- General ledger ----------
 
 export function postJournal(ctx: Ctx, date: string, memo: string, ref: Ref, lines: JournalLine[]): Row | null {
+  checkPostingDate(ctx, date);
   const merged = new Map<string, { account_id: string; partner_id: string | null; debit: number; credit: number }>();
   let debits = 0;
   let credits = 0;
@@ -67,12 +84,14 @@ export const inventoryAccount = (ctx: Ctx, p: Row) => ctx.role(p.manufactured ? 
 export const averageCost = (p: Row) => (p.on_hand > 0 ? p.stock_value / p.on_hand : p.purchase_price);
 
 function stockIn(ctx: Ctx, p: Row, qty: number, value: number, date: string, ref: Ref, note = '') {
+  checkPostingDate(ctx, date);
   ctx.update('products', p, { on_hand: round3(p.on_hand + qty), stock_value: p.stock_value + value });
   ctx.insert('stock_moves', { date, product_id: p.id, qty, value, ...fullRef(ref), note });
 }
 
 /** Takes stock out at the current average cost and returns the value removed. */
 function stockOut(ctx: Ctx, p: Row, qty: number, date: string, ref: Ref, note = ''): number {
+  checkPostingDate(ctx, date);
   if (qty > p.on_hand + 1e-9) {
     throw new AppError(`Not enough ${p.name} in stock: ${qty} needed, ${p.on_hand} on hand.`, 409);
   }
@@ -113,6 +132,7 @@ export type LineInput = { product_id: string; qty: number; unit_price?: number |
 export type OrderInput = { partner_id: string; date: string; due_date?: string | null; notes?: string };
 
 export function createOrder(ctx: Ctx, kind: 'sale' | 'purchase', h: OrderInput, items: LineInput[]) {
+  checkDate(ctx, h.date);
   const order = ctx.insert('orders', {
     id: uid(),
     kind,
@@ -402,6 +422,7 @@ export function creditInvoice(ctx: Ctx, invoice: Row, invoiceLines: Row[], input
 
 export function createWorkOrder(ctx: Ctx, productId: string, qty: number, date: string) {
   const p = ctx.product(productId);
+  checkDate(ctx, date);
   qty = round3(Number(qty));
   if (!(qty > 0)) throw new AppError('Quantity must be more than zero.');
   return ctx.insert('work_orders', {

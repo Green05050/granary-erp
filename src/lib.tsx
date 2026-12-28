@@ -1,10 +1,10 @@
 // Shared pieces: API client, app context, formatting, and small UI components.
-import { ReactNode, createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { Component, ReactNode, createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 // ---------- API ----------
 
-async function request(method: string, path: string, body?: unknown): Promise<any> {
+async function request(method: string, path: string, body?: unknown, attempt = 0): Promise<any> {
   const res = await fetch('/api' + path, {
     method,
     headers: body ? { 'content-type': 'application/json' } : undefined,
@@ -12,6 +12,11 @@ async function request(method: string, path: string, body?: unknown): Promise<an
   });
   const data: any = await res.json().catch(() => ({ error: 'The server sent an unreadable reply.' }));
   if (res.status === 401 && path !== '/auth/login') window.dispatchEvent(new Event('granary:signed-out')); // session ended
+  // The server refused the save because someone else saved first. Nothing was written, so try once more.
+  if (res.status === 409 && data.retry && attempt === 0) {
+    await new Promise((r) => setTimeout(r, 120 + Math.random() * 200));
+    return request(method, path, body, 1);
+  }
   if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status}).`), { details: data.errors });
   return data;
 }
@@ -36,9 +41,56 @@ export function useApi<T = any>(path: string | null) {
   return { ...state, reload };
 }
 
+/**
+ * Loads a long list a page at a time. The server replies { rows, total, ...anything else }.
+ * `more` appends the next page; `all` fetches everything (for exports).
+ */
+export function usePaged<T = any>(path: string, size = 60) {
+  const [state, setState] = useState<{ rows?: T[]; total: number; extra: any; error?: string; busy: boolean }>({ total: 0, extra: {}, busy: true });
+  const latest = useRef(0);
+  const sep = path.includes('?') ? '&' : '?';
+  const load = useCallback((offset: number, limit: number) => {
+    const ticket = ++latest.current; // a slow reply to an older request must not overwrite a newer one
+    setState((s) => ({ ...s, busy: true }));
+    api.get(`${path}${sep}limit=${limit}&offset=${offset}`).then(
+      ({ rows, total, ...extra }) => ticket === latest.current && setState((s) => ({ rows: offset ? [...(s.rows ?? []), ...rows] : rows, total, extra, busy: false })),
+      (e) => ticket === latest.current && setState((s) => ({ ...s, error: e.message, busy: false })),
+    );
+  }, [path, sep]);
+  useEffect(() => load(0, size), [load, size]);
+  const shown = state.rows?.length ?? 0;
+  return {
+    ...state,
+    more: () => load(shown, size),
+    reload: () => load(0, Math.max(size, shown)),
+    all: (): Promise<T[]> => api.get(`${path}${sep}limit=2000&offset=0`).then((r) => r.rows),
+  };
+}
+
+export function ShowMore({ list, noun }: { list: { rows?: any[]; total: number; busy: boolean; more: () => void }; noun: string }) {
+  if (!list.rows?.length) return null;
+  if (list.rows.length >= list.total) return <p className="paging muted small">All {list.total} {noun} shown.</p>;
+  return (
+    <p className="paging">
+      <button className="btn" disabled={list.busy} onClick={list.more}>Show more</button>
+      <span className="muted small">Showing {list.rows.length} of {list.total} {noun}</span>
+    </p>
+  );
+}
+
+/** A search box that reports what was typed once the typing pauses. */
+export function SearchBox({ onSearch, label }: { onSearch: (q: string) => void; label: string }) {
+  const [text, setText] = useState('');
+  useEffect(() => {
+    const t = window.setTimeout(() => onSearch(text.trim()), 250);
+    return () => window.clearTimeout(t);
+  }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <input type="search" className="search" value={text} onChange={(e) => setText(e.target.value)} placeholder={label} aria-label={label} />;
+}
+
 // ---------- App context ----------
 
-export type Permission = 'sales' | 'purchasing' | 'stock' | 'finance' | 'admin';
+export type Permission = 'sales' | 'purchasing' | 'stock' | 'finance' | 'admin' | 'accounts.read';
 export type User = { id: string; name: string; email: string; role: string; role_label: string; is_demo: number; permissions: Permission[] };
 
 export type Boot = {
@@ -46,7 +98,7 @@ export type Boot = {
   roles: Record<string, string>;
   company: {
     name: string; currency: string; locale: string; tax_name: string; tax_number: string; address: string; demo: boolean;
-    service_level: number; cover_days: number;
+    service_level: number; cover_days: number; lock_date: string;
   };
   tax_codes: { id: string; name: string; rate: number }[];
   accounts: { id: string; code: string; name: string; type: string; role: string | null }[];
@@ -82,7 +134,10 @@ export const fromMinor = (minor: number | null | undefined) => (minor == null ? 
 // ---------- CSV ----------
 
 const csvCell = (v: unknown) => {
-  const text = v == null ? '' : String(v);
+  let text = v == null ? '' : String(v);
+  // A spreadsheet treats a cell starting with = + - or @ as a formula. Text someone typed into the
+  // system must never be run as one, so such cells get a leading apostrophe. Real numbers are left alone.
+  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(text) && Number.isNaN(Number(text))) text = "'" + text;
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 };
 
@@ -129,8 +184,20 @@ export function parseCsv(text: string): { headers: string[]; rows: Record<string
   return { headers, rows: table.map((r) => Object.fromEntries(headers.map((h, i) => [h, (r[i] ?? '').trim()]))) };
 }
 
-export function ExportButton({ name, rows }: { name: string; rows: () => unknown[][] }) {
-  return <button className="btn" onClick={() => downloadCsv(`${name}.csv`, rows())}>Export CSV</button>;
+export function ExportButton({ name, rows }: { name: string; rows: () => unknown[][] | Promise<unknown[][]> }) {
+  const { toast } = useApp();
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true);
+    try {
+      downloadCsv(`${name}.csv`, await rows());
+    } catch (e: any) {
+      toast(e.message, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <button className="btn" disabled={busy} onClick={run}>Export CSV</button>;
 }
 
 export const ACCOUNT_TYPES: Record<string, string> = {
@@ -163,6 +230,26 @@ export function Page(props: { title: ReactNode; sub?: ReactNode; back?: [string,
   );
 }
 
+/** If a screen crashes, show what happened and a way out, rather than a blank page. */
+export class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="error" role="alert">
+        <b>This page could not be shown.</b> {this.state.error.message}
+        <p style={{ margin: '8px 0 0' }}>
+          <button className="btn" onClick={() => window.location.reload()}>Reload the page</button>{' '}
+          <a className="btn" href="/">Back to the dashboard</a>
+        </p>
+      </div>
+    );
+  }
+}
+
 export function Loading({ error }: { error?: string }) {
   return error ? <div className="error">{error}</div> : <p className="muted">Loading…</p>;
 }
@@ -190,15 +277,35 @@ export const owing = (inv: any) => inv.total - inv.paid - (inv.is_credit ? 0 : i
 export const docName = (inv: any) =>
   inv.kind === 'invoice' ? (inv.is_credit ? 'Credit note' : 'Invoice') : inv.is_credit ? 'Supplier credit' : 'Bill';
 
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])';
+
 export function Modal(props: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  // Keyboard focus moves into the dialog when it opens and goes back where it was when it closes.
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && props.onClose();
+    const before = document.activeElement as HTMLElement | null;
+    if (!box.current?.contains(document.activeElement)) {
+      (box.current?.querySelector<HTMLElement>('.body ' + FOCUSABLE) ?? box.current?.querySelector<HTMLElement>(FOCUSABLE))?.focus();
+    }
+    return () => before?.focus?.();
+  }, []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') return props.onClose();
+      if (e.key !== 'Tab' || !box.current) return;
+      // Tab stays inside the dialog: from the last control it wraps to the first, and back.
+      const items = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if (e.shiftKey && (document.activeElement === first || !box.current.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (document.activeElement === last || !box.current.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && props.onClose()}>
-      <div className={'modal' + (props.wide ? ' wide' : '')} role="dialog" aria-modal="true" aria-label={props.title}>
+      <div ref={box} className={'modal' + (props.wide ? ' wide' : '')} role="dialog" aria-modal="true" aria-label={props.title}>
         <header>
           <h2>{props.title}</h2>
           <button className="btn link" onClick={props.onClose}>Close</button>

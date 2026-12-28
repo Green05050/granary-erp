@@ -5,12 +5,18 @@ import {
   adjustStock, cancelOrder, confirmOrder, createOrder, createWorkOrder, creditInvoice, invoiceOrder, payInvoice,
   setOrderLines, shipOrder,
 } from '../core/engine';
-import { forecastDemand, planStock } from '../core/forecast';
-import { all, commit, dateOr, first, loadCtx, mustFind, need, today } from '../db';
-import { AppEnv, audit, body, can, int, trace } from '../http';
-import { getBom } from './production';
+import { all, clip, commit, dateOr, first, loadCtx, mustFind, need, today } from '../db';
+import { AppEnv, Ctxt, audit, body, can, int, trace } from '../http';
+import { PRODUCT_LIST, getBom, sourcing, stockPlan, supplierScorecard } from '../queries';
 
 export const trading = new Hono<AppEnv>();
+
+/** Paging for long lists: ?limit=50&offset=100. The reply carries the total so the screen can offer "show more". */
+const page = (c: Ctxt) => ({
+  limit: Math.min(2000, Math.max(1, Number(c.req.query('limit')) || 60)),
+  offset: Math.max(0, Number(c.req.query('offset')) || 0),
+  q: (c.req.query('q') ?? '').trim().slice(0, 60),
+});
 
 // What is still owed on a document, signed so that credit notes count against the balance.
 const OWED = `CASE WHEN i.is_credit = 1 THEN -(i.total - i.paid) ELSE i.total - i.paid - i.credited END`;
@@ -45,8 +51,8 @@ trading.get('/partners/:id', async (c) => {
 });
 
 const partnerFields = (b: Row) => ({
-  name: need(b.name, 'Name'), contact: String(b.contact ?? ''), email: String(b.email ?? ''), phone: String(b.phone ?? ''),
-  city: String(b.city ?? ''), terms_days: Math.max(0, int(b.terms_days ?? 30, 'Payment terms')), notes: String(b.notes ?? ''),
+  name: need(b.name, 'Name', 120), contact: clip(b.contact, 'Contact', 120), email: clip(b.email, 'Email', 200), phone: clip(b.phone, 'Phone', 40),
+  city: clip(b.city, 'Town', 80), terms_days: Math.min(365, Math.max(0, int(b.terms_days ?? 30, 'Payment terms'))), notes: clip(b.notes, 'Notes', 1000),
 });
 
 trading.post('/partners', async (c) => {
@@ -77,33 +83,25 @@ trading.put('/partners/:id', async (c) => {
 
 // ---------- Products and stock ----------
 
-const PRODUCT_LIST = `
-  SELECT p.*, t.name tax_name, t.rate tax_rate, s.name supplier_name,
-    COALESCE((SELECT SUM(l.qty - l.qty_moved) FROM order_lines l JOIN orders o ON o.id = l.order_id
-      WHERE l.product_id = p.id AND o.kind = 'purchase' AND o.status IN ('draft','confirmed') AND l.qty > l.qty_moved), 0)
-      + COALESCE((SELECT SUM(w.qty) FROM work_orders w WHERE w.product_id = p.id AND w.status = 'planned'), 0) on_order,
-    COALESCE((SELECT SUM(l.qty - l.qty_moved) FROM order_lines l JOIN orders o ON o.id = l.order_id
-      WHERE l.product_id = p.id AND o.kind = 'sale' AND o.status = 'confirmed' AND l.qty > l.qty_moved), 0) committed
-  FROM products p LEFT JOIN tax_codes t ON t.id = p.tax_code_id LEFT JOIN partners s ON s.id = p.supplier_id`;
-
 trading.get('/products', async (c) => c.json(await all(c.env.DB, `${PRODUCT_LIST} WHERE p.archived = 0 ORDER BY p.category, p.name`)));
 
 trading.get('/products/:id', async (c) => {
   const db = c.env.DB;
   const id = c.req.param('id');
   const product = await mustFind(db, `${PRODUCT_LIST} WHERE p.id = ?`, id, 'Product');
-  const [moves, bom, usedIn, plan] = await Promise.all([
+  const [moves, bom, usedIn, plan, sources] = await Promise.all([
     all(db, 'SELECT * FROM stock_moves WHERE product_id=? ORDER BY date DESC, id DESC LIMIT 200', id),
     getBom(db, id),
     all(db, `SELECT p.id, p.sku, p.name, bl.qty, b.output_qty FROM bom_lines bl JOIN boms b ON b.id = bl.bom_id
              JOIN products p ON p.id = b.product_id WHERE bl.component_id = ?`, id),
-    product.kind === 'stock' ? stockPlan(db, id) : Promise.resolve([]),
+    product.kind === 'stock' ? stockPlan(db, { productId: id }) : Promise.resolve([]),
+    sourcing(db, id),
   ]);
-  return c.json({ product, moves, bom, used_in: usedIn, plan: plan[0] ?? null });
+  return c.json({ product, moves, bom, used_in: usedIn, plan: plan[0] ?? null, sourcing: sources[0] ?? null });
 });
 
 const productFields = (b: Row) => ({
-  sku: need(b.sku, 'SKU').toUpperCase(), name: need(b.name, 'Name'), category: String(b.category ?? ''), uom: String(b.uom || 'each'),
+  sku: need(b.sku, 'SKU', 40).toUpperCase(), name: need(b.name, 'Name', 120), category: clip(b.category, 'Category', 60), uom: clip(b.uom, 'Unit', 20) || 'each',
   sale_price: Math.max(0, int(b.sale_price ?? 0, 'Sale price')), purchase_price: Math.max(0, int(b.purchase_price ?? 0, 'Purchase price')),
   tax_code_id: b.tax_code_id || null, supplier_id: b.supplier_id || null, expense_account_id: b.expense_account_id || null,
   reorder_point: Math.max(0, Number(b.reorder_point) || 0), reorder_qty: Math.max(0, Number(b.reorder_qty) || 0),
@@ -138,15 +136,17 @@ trading.put('/products/:id', async (c) => {
   return c.json({ ok: true });
 });
 
-trading.get('/stock/moves', async (c) =>
-  c.json(
-    await all(
-      c.env.DB,
-      `SELECT m.*, p.sku, p.name product_name, p.uom FROM stock_moves m JOIN products p ON p.id = m.product_id
-       ORDER BY m.date DESC, m.id DESC LIMIT 300`,
-    ),
-  ),
-);
+trading.get('/stock/moves', async (c) => {
+  const { limit, offset, q } = page(c);
+  const where = q ? 'WHERE p.name LIKE ? OR p.sku LIKE ? OR m.ref_number LIKE ?' : '';
+  const args = q ? [`%${q}%`, `%${q}%`, `%${q}%`] : [];
+  const [rows, count] = await Promise.all([
+    all(c.env.DB, `SELECT m.*, p.sku, p.name product_name, p.uom FROM stock_moves m JOIN products p ON p.id = m.product_id
+                   ${where} ORDER BY m.date DESC, m.id DESC LIMIT ? OFFSET ?`, ...args, limit, offset),
+    first(c.env.DB, `SELECT COUNT(*) n FROM stock_moves m JOIN products p ON p.id = m.product_id ${where}`, ...args),
+  ]);
+  return c.json({ rows, total: count?.n ?? 0 });
+});
 
 trading.post('/stock/adjust', async (c) => {
   can(c, 'stock');
@@ -154,7 +154,7 @@ trading.post('/stock/adjust', async (c) => {
   const ctx = await loadCtx(c.env.DB);
   const p = ctx.product(need(b.product_id, 'Product'));
   const number = adjustStock(
-    ctx, p, Number(b.qty), dateOr(b.date), String(b.reason || 'Stock count'),
+    ctx, p, Number(b.qty), dateOr(b.date), clip(b.reason, 'Reason', 120) || 'Stock count',
     b.unit_cost == null || b.unit_cost === '' ? undefined : int(b.unit_cost, 'Unit cost'),
   );
   await commit(c.env.DB, ctx);
@@ -183,7 +183,9 @@ trading.post('/stock/reorder', async (c) => {
     }
   }
   for (const [supplier, lines] of bySupplier) {
-    const { order } = createOrder(ctx, 'purchase', { partner_id: supplier, date: today() }, lines);
+    // Expected when the slowest item on the order should arrive.
+    const lead = Math.max(...lines.map((l) => ctx.product(l.product_id).lead_time_days || 0));
+    const { order } = createOrder(ctx, 'purchase', { partner_id: supplier, date: today(), due_date: addDays(today(), lead) }, lines);
     created.push({ type: 'purchase', id: order.id, number: order.number });
   }
   await commit(c.env.DB, ctx);
@@ -193,42 +195,7 @@ trading.post('/stock/reorder', async (c) => {
 
 // ---------- Demand forecast and stock planning ----------
 
-const WEEKS = 12;
-
-/** Weekly demand, a forecast and a suggested reorder point for every stock product (or just one). */
-async function stockPlan(db: D1Database, productId?: string) {
-  const now = today();
-  const only = productId ? 'AND p.id = ?' : '';
-  const args = productId ? [productId] : [];
-  const [products, demand, settings] = await Promise.all([
-    all(db, `${PRODUCT_LIST} WHERE p.kind = 'stock' AND p.archived = 0 ${only} ORDER BY p.category, p.name`, ...args),
-    // Demand is what left for customers or was used in production, less what customers sent back.
-    all(db, `SELECT m.product_id, CAST((julianday(?) - julianday(m.date)) / 7 AS INTEGER) weeks_ago, -SUM(m.qty) qty
-             FROM stock_moves m JOIN products p ON p.id = m.product_id
-             WHERE m.date > ? AND ((m.qty < 0 AND m.ref_type IN ('delivery','work_order')) OR m.ref_type = 'sale_return') ${only}
-             GROUP BY 1, 2`, now, addDays(now, -WEEKS * 7), ...args),
-    first(db, "SELECT value FROM settings WHERE key='company'"),
-  ]);
-  const company = JSON.parse(settings?.value ?? '{}');
-  const planning = { service_level: company.service_level ?? 0.95, cover_days: company.cover_days ?? 28 };
-  const history = new Map<string, number[]>();
-  for (const d of demand) {
-    if (d.weeks_ago < 0 || d.weeks_ago >= WEEKS) continue;
-    if (!history.has(d.product_id)) history.set(d.product_id, Array(WEEKS).fill(0));
-    history.get(d.product_id)![WEEKS - 1 - d.weeks_ago] = Math.max(0, d.qty); // oldest week first
-  }
-  return products.map((p) => {
-    const weekly = history.get(p.id) ?? Array(WEEKS).fill(0);
-    const forecast = forecastDemand(weekly);
-    return {
-      id: p.id, sku: p.sku, name: p.name, category: p.category, uom: p.uom, manufactured: p.manufactured, supplier_name: p.supplier_name,
-      on_hand: p.on_hand, on_order: p.on_order, committed: p.committed, lead_time_days: p.lead_time_days,
-      reorder_point: p.reorder_point, reorder_qty: p.reorder_qty, weekly,
-      forecast: Math.round(forecast.weekly * 10) / 10, error: Math.round(forecast.error * 10) / 10, alpha: forecast.alpha,
-      ...planning, suggested: planStock(forecast, p as any, planning),
-    };
-  });
-}
+// The forecast and reorder-point maths live in core/forecast.ts; the query that feeds them is in queries.ts.
 
 trading.get('/stock/forecast', async (c) => c.json(await stockPlan(c.env.DB)));
 
@@ -258,18 +225,26 @@ async function orderPartner(db: D1Database, id: unknown, kind: string): Promise<
 
 trading.get('/orders', async (c) => {
   const kind = c.req.query('kind') === 'purchase' ? 'purchase' : 'sale';
-  return c.json(
-    await all(
+  const { limit, offset, q } = page(c);
+  const status = c.req.query('status') ?? 'all';
+  const filter = status === 'open' ? "AND o.status IN ('draft','confirmed')" : ['done', 'cancelled'].includes(status) ? `AND o.status = '${status}'` : '';
+  const search = q ? 'AND (o.number LIKE ? OR p.name LIKE ?)' : '';
+  const args = [kind, ...(q ? [`%${q}%`, `%${q}%`] : [])];
+  const [rows, count] = await Promise.all([
+    all(
       c.env.DB,
       `SELECT o.*, p.name partner_name,
          COALESCE((SELECT SUM(l.qty) FROM order_lines l JOIN products pr ON pr.id = l.product_id WHERE l.order_id = o.id AND pr.kind = 'stock'), 0) qty_stock,
          COALESCE((SELECT SUM(l.qty_moved) FROM order_lines l WHERE l.order_id = o.id), 0) qty_moved,
          COALESCE((SELECT SUM(l.qty) FROM order_lines l WHERE l.order_id = o.id), 0) qty_total,
          COALESCE((SELECT SUM(l.qty_invoiced) FROM order_lines l WHERE l.order_id = o.id), 0) qty_invoiced
-       FROM orders o JOIN partners p ON p.id = o.partner_id WHERE o.kind = ? ORDER BY o.date DESC, o.number DESC LIMIT 500`,
-      kind,
+       FROM orders o JOIN partners p ON p.id = o.partner_id WHERE o.kind = ? ${filter} ${search}
+       ORDER BY o.date DESC, o.number DESC LIMIT ? OFFSET ?`,
+      ...args, limit, offset,
     ),
-  );
+    first(c.env.DB, `SELECT COUNT(*) n FROM orders o JOIN partners p ON p.id = o.partner_id WHERE o.kind = ? ${filter} ${search}`, ...args),
+  ]);
+  return c.json({ rows, total: count?.n ?? 0 });
 });
 
 trading.get('/orders/:id', async (c) => {
@@ -299,7 +274,7 @@ trading.post('/orders', async (c) => {
   const ctx = await loadCtx(c.env.DB);
   const { order } = createOrder(
     ctx, kind,
-    { partner_id: await orderPartner(c.env.DB, b.partner_id, kind), date: dateOr(b.date), due_date: b.due_date ? dateOr(b.due_date) : null, notes: String(b.notes ?? '') },
+    { partner_id: await orderPartner(c.env.DB, b.partner_id, kind), date: dateOr(b.date), due_date: b.due_date ? dateOr(b.due_date) : null, notes: clip(b.notes, 'Notes', 500) },
     Array.isArray(b.lines) ? b.lines : [],
   );
   if (b.confirm) confirmOrder(ctx, order);
@@ -316,7 +291,7 @@ trading.put('/orders/:id', async (c) => {
   const ctx = await loadCtx(db);
   ctx.update('orders', order, {
     partner_id: await orderPartner(db, b.partner_id, order.kind), date: dateOr(b.date),
-    due_date: b.due_date ? dateOr(b.due_date) : null, notes: String(b.notes ?? ''),
+    due_date: b.due_date ? dateOr(b.due_date) : null, notes: clip(b.notes, 'Notes', 500),
   });
   setOrderLines(ctx, order, Array.isArray(b.lines) ? b.lines : []);
   ctx.raw('DELETE FROM order_lines WHERE order_id = ?', order.id);
@@ -347,7 +322,7 @@ trading.post('/orders/:id/:action', async (c) => {
       break;
     case 'invoice':
       can(c, 'finance');
-      result = invoiceOrder(ctx, order, lines, dateOr(b.date), order.terms_days, String(b.partner_ref ?? ''));
+      result = invoiceOrder(ctx, order, lines, dateOr(b.date), order.terms_days, clip(b.partner_ref, 'Reference', 60));
       did = sale ? `Invoiced ${order.number}` : `Recorded supplier bill for ${order.number}`;
       break;
     default: throw new AppError('Unknown action.', 404);
@@ -361,15 +336,21 @@ trading.post('/orders/:id/:action', async (c) => {
 
 trading.get('/invoices', async (c) => {
   const kind = c.req.query('kind') === 'bill' ? 'bill' : 'invoice';
-  return c.json({
-    today: today(),
-    rows: await all(
-      c.env.DB,
-      `SELECT i.*, ${OWED} owing, p.name partner_name, o.number order_number FROM invoices i JOIN partners p ON p.id = i.partner_id
-       JOIN orders o ON o.id = i.order_id WHERE i.kind = ? ORDER BY i.date DESC, i.number DESC LIMIT 500`,
-      kind,
-    ),
-  });
+  const { limit, offset, q } = page(c);
+  const now = today();
+  const filters: Record<string, string> = {
+    open: "AND i.status = 'open'", overdue: `AND i.status = 'open' AND i.is_credit = 0 AND i.due_date < '${now}'`,
+    paid: "AND i.status = 'paid'", credits: 'AND i.is_credit = 1',
+  };
+  const filter = filters[c.req.query('status') ?? ''] ?? '';
+  const search = q ? 'AND (i.number LIKE ? OR p.name LIKE ? OR o.number LIKE ?)' : '';
+  const args = [kind, ...(q ? [`%${q}%`, `%${q}%`, `%${q}%`] : [])];
+  const from = `FROM invoices i JOIN partners p ON p.id = i.partner_id JOIN orders o ON o.id = i.order_id WHERE i.kind = ? ${filter} ${search}`;
+  const [rows, summary] = await Promise.all([
+    all(c.env.DB, `SELECT i.*, ${OWED} owing, p.name partner_name, o.number order_number ${from} ORDER BY i.date DESC, i.number DESC LIMIT ? OFFSET ?`, ...args, limit, offset),
+    first(c.env.DB, `SELECT COUNT(*) n, COALESCE(SUM(${OWED}), 0) owing ${from}`, ...args),
+  ]);
+  return c.json({ today: now, rows, total: summary?.n ?? 0, outstanding: summary?.owing ?? 0 });
 });
 
 trading.get('/invoices/:id', async (c) => {
@@ -416,7 +397,7 @@ trading.post('/invoices/:id/credit', async (c) => {
   const ctx = await loadCtx(db);
   const credit = creditInvoice(
     ctx, invoice, lines,
-    { date: dateOr(b.date), reason: need(b.reason, 'Reason'), restock, lines: Array.isArray(b.lines) ? b.lines.map((l: Row) => ({ line_id: Number(l.line_id), qty: Number(l.qty) })) : [] },
+    { date: dateOr(b.date), reason: need(b.reason, 'Reason', 120), restock, lines: Array.isArray(b.lines) ? b.lines.map((l: Row) => ({ line_id: Number(l.line_id), qty: Number(l.qty) })) : [] },
     new Map(costs.map((r) => [r.order_line_id, r.unit_cost])),
   );
   await commit(db, ctx);
@@ -424,3 +405,46 @@ trading.post('/invoices/:id/credit', async (c) => {
   return c.json({ id: credit.id, number: credit.number });
 });
 
+
+// ---------- Suppliers: performance and sourcing ----------
+
+trading.get('/suppliers/scorecard', async (c) => c.json(await supplierScorecard(c.env.DB)));
+trading.get('/suppliers/sourcing', async (c) => c.json(await sourcing(c.env.DB)));
+
+/** Replaces the list of suppliers that can provide a product, with each one's price and lead time. */
+trading.put('/products/:id/sources', async (c) => {
+  can(c, 'purchasing', 'stock');
+  const db = c.env.DB;
+  const b = await body(c);
+  const product = await mustFind(db, 'SELECT id, name, sku, kind, manufactured FROM products WHERE id = ?', c.req.param('id'), 'Product');
+  const rows: Row[] = (Array.isArray(b.sources) ? b.sources : []).filter((r: Row) => r.supplier_id);
+  const suppliers = new Set((await all(db, "SELECT id FROM partners WHERE kind = 'supplier'")).map((s) => s.id));
+  const seen = new Set<string>();
+  for (const r of rows) {
+    if (!suppliers.has(r.supplier_id)) throw new AppError('One of those suppliers does not exist.');
+    if (seen.has(r.supplier_id)) throw new AppError('Each supplier can only be listed once.');
+    seen.add(r.supplier_id);
+  }
+  await db.batch([
+    db.prepare('DELETE FROM supplier_prices WHERE product_id = ?').bind(product.id),
+    ...rows.map((r) => db.prepare('INSERT INTO supplier_prices (id, product_id, supplier_id, price, lead_time_days) VALUES (?,?,?,?,?)')
+      .bind(uid(), product.id, r.supplier_id, Math.max(0, int(r.price, 'Price')), Math.min(365, Math.max(1, Math.round(Number(r.lead_time_days)) || 7)))),
+  ]);
+  audit(c, `Updated the suppliers and prices for ${product.name}`, product.sku, `/inventory/products/${product.id}`);
+  return c.json({ ok: true });
+});
+
+/** Makes one of a product's listed suppliers the one it is bought from, taking that supplier's price and lead time. */
+trading.post('/products/:id/sources/use', async (c) => {
+  can(c, 'purchasing');
+  const db = c.env.DB;
+  const b = await body(c);
+  const id = c.req.param('id');
+  const source = await first(db, `SELECT sp.*, s.name supplier_name, p.name product_name, p.sku FROM supplier_prices sp
+    JOIN partners s ON s.id = sp.supplier_id JOIN products p ON p.id = sp.product_id WHERE sp.product_id = ? AND sp.supplier_id = ?`, id, String(b.supplier_id));
+  if (!source) throw new AppError('That supplier is not listed for this product.', 404);
+  await db.prepare('UPDATE products SET supplier_id = ?, purchase_price = ?, lead_time_days = ? WHERE id = ?')
+    .bind(source.supplier_id, source.price, source.lead_time_days, id).run();
+  audit(c, `Switched ${source.product_name} to ${source.supplier_name}`, source.sku, `/inventory/products/${id}`);
+  return c.json({ ok: true });
+});

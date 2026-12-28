@@ -82,7 +82,8 @@ export function Learn() {
 
         <h2>Who may do what: roles</h2>
         <p>
-          Every signed-in user can read everything, but a role decides what they can change. Sales takes the order, the warehouse ships
+          Every signed-in user can see the orders, stock and documents, but a role decides what they can change, and only the owner,
+          the manager, accounts and the read-only role can open the company's accounts. Sales takes the order, the warehouse ships
           it, and accounts invoices it and records the payment. Splitting one transaction across people is called{' '}
           <b>segregation of duties</b>. It means no single person can invent a sale, ship the goods to themselves and hide the debt, and
           it means every document is seen by a second pair of eyes. The <b>activity log</b> records who did each step.
@@ -92,14 +93,14 @@ export function Learn() {
         <p>
           A <b>bill of materials</b> is a recipe: what goes into one unit of a product. A <b>work order</b> is an instruction to follow
           the recipe a number of times. Completing it removes the components from stock and adds the finished product, valued at exactly
-          what the components cost. No profit appears at this point. Value has changed shape, from teas and boxes into a hamper, and
-          profit only appears when the hamper is sold.
+          what the components cost. No profit appears at this point. Value has changed shape, from green coffee, a bag and a label into a
+          bag of roasted coffee, and profit only appears when that bag is sold.
         </p>
 
         <h2>What stock costs: moving average</h2>
         <p>
-          If you buy ten jars at £4.00 and later ten more at £6.00, what did the jar you just sold cost? This system uses the moving
-          average: the twenty jars are worth £100 together, so each costs £5.00. Every receipt recalculates the average, and every
+          If you buy ten kilos of coffee at £4.00 and later ten more at £6.00, what did the kilo you just used cost? This system uses
+          the moving average: the twenty kilos are worth £100 together, so each costs £5.00. Every receipt recalculates the average, and every
           delivery leaves at the average on that day. Other methods exist, such as first in first out, and choosing one is an
           accounting policy decision.
         </p>
@@ -113,9 +114,43 @@ export function Learn() {
           95 order cycles in 100.
         </p>
         <p>
-          The forecast here is exponential smoothing: an average of past weeks in which recent weeks count for more. It is simple, but
-          it is the starting point for most demand planning, and you can see each product's history and forecast on{' '}
-          <Link to="/inventory/reorder">Reorder and forecast</Link>.
+          Four forecasting methods are tried on each product: same as last week, the average of the last four weeks, exponential
+          smoothing (an average in which recent weeks count for more), and smoothing with a trend. Each is tested by forecasting every
+          past week from the weeks before it, and the method with the smallest typical miss is used. You can see the comparison on any
+          product page, and every product's forecast on <Link to="/inventory/reorder">Reorder and forecast</Link>.
+        </p>
+
+        <h2>What to make and buy: production planning</h2>
+        <p>
+          Reorder points look at one product at a time. <b>Material requirements planning</b>, or MRP, looks at them together. It starts
+          from the forecast for the products customers buy and works week by week. When stock of a product would fall below its safety
+          level, it plans a production run. That run needs materials, so the need is passed down the bill of materials to each
+          component, and the same sum is done there. Anything bought has to be ordered a lead time before it is needed, so the plan
+          ends as a dated list of what to make and what to order. See it on the <Link to="/production/plan">Production plan</Link>.
+        </p>
+
+        <h2>Who to buy from: supplier performance</h2>
+        <p>
+          A purchase order records when goods were promised. A receipt records when they came. A supplier credit records what went
+          back. Counting those gives each supplier a record: how often they deliver on time, how often in one delivery, and how much is
+          returned. <Link to="/purchasing/performance">Supplier performance</Link> turns that into a score, and recommends the cheapest
+          supplier whose record is good enough, because a late delivery of green coffee stops the roaster.
+        </p>
+
+        <h2>Plan against actual: budgets and cash</h2>
+        <p>
+          The ledger says what happened. A <b>budget</b> says what was meant to happen, and the difference between them is a{' '}
+          <b>variance</b>. Selling more than planned is a favourable variance; spending more than planned is an adverse one. A{' '}
+          <b>cash-flow forecast</b> answers a different question: not whether the business is profitable, but whether there will be
+          money in the bank on the day the rent is due. Profitable businesses fail when customers pay later than suppliers must be
+          paid. Both are on <Link to="/finance/planning">Budget and cash flow</Link>, with a page for testing "what if" scenarios.
+        </p>
+
+        <h2>Closing the books</h2>
+        <p>
+          Once a month has been reported to the owner or the tax office, its figures must not change. Setting a <b>lock date</b> in
+          Settings makes the system refuse any document dated on or before it. A correction to a closed month is posted in the current
+          month instead, where it can be seen.
         </p>
 
         <h2>Why the books always balance</h2>
@@ -162,8 +197,24 @@ export function Learn() {
             the safety stock differs. Change the service level in Settings and look again.
           </li>
           <li>
-            <b>Make a hamper.</b> Open <Link to="/production/work-orders">Work orders</Link>, complete the planned one, and compare the
+            <b>Roast a batch.</b> Open <Link to="/production/work-orders">Work orders</Link>, complete the planned one, and compare the
             cost per unit with the bill of materials. Then look at the stock card of one of its components.
+          </li>
+          <li>
+            <b>Plan the next six weeks.</b> Open the <Link to="/production/plan">Production plan</Link> and expand House Blend 250g.
+            Follow its production runs down to Green coffee, Brazil Santos. Why is the coffee ordered before the week it is roasted?
+          </li>
+          <li>
+            <b>Choose a supplier.</b> On <Link to="/purchasing/performance">Supplier performance</Link>, find a product where the
+            recommendation costs more than the current supplier. Would you switch? What would a week without that coffee cost?
+          </li>
+          <li>
+            <b>Explain a variance.</b> On <Link to="/finance/planning">Budget and cash flow</Link>, pick the month with the biggest gap
+            between planned and actual sales, and use the sales orders to work out why.
+          </li>
+          <li>
+            <b>Break the business.</b> In Scenarios, find how far sales volume has to fall before the business makes a loss. Then find
+            the price rise that would make up for it.
           </li>
           <li>
             <b>Pay the rent.</b> Post a manual journal entry: debit Rent, credit Bank. Then open the profit and loss report and find it.
@@ -190,6 +241,11 @@ export function Learn() {
           <dt>Audit trail</dt><dd>A permanent record of who changed what and when.</dd>
           <dt>Lead time</dt><dd>How long a supplier takes from order to delivery.</dd>
           <dt>Safety stock</dt><dd>Extra stock held to cover demand that turns out higher than forecast.</dd>
+          <dt>MRP</dt><dd>Material requirements planning: working out what to make and buy, and when, from forecast demand and bills of materials.</dd>
+          <dt>Dependent demand</dt><dd>Demand for a material that comes from making something else, not from customers.</dd>
+          <dt>Variance</dt><dd>The difference between a budgeted figure and the actual one. Favourable if it helps profit, adverse if it hurts.</dd>
+          <dt>Break-even</dt><dd>The level of sales at which gross profit exactly covers overheads.</dd>
+          <dt>Lock date</dt><dd>The date up to which the books are closed. Nothing can be posted on or before it.</dd>
           <dt>Trial balance</dt><dd>A list of every account's balance. Total debits must equal total credits.</dd>
         </dl>
       </div>

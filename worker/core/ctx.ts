@@ -37,6 +37,15 @@ export class Ctx {
   private pre: Stmt[] = [];
   private seqDirty = false;
 
+  /** Nothing may be posted on or before this date (the books are closed). Empty means open. */
+  lockDate = '';
+  /** Today's date, used to refuse dates that are obviously wrong. Empty skips the check. */
+  today = '';
+  /** The document counters exactly as they were read. A save is refused if they have changed since. */
+  loadedSeq: string | null = null;
+  /** Set false only when building a company from scratch, where nothing was read first. */
+  guard = true;
+
   constructor(
     /** role name -> account id */
     public roles: Record<string, string>,
@@ -93,9 +102,33 @@ export class Ctx {
     this.pre.push({ sql, args });
   }
 
-  /** The SQL for everything queued so far: deletes, then multi-row inserts, then updates. */
+  /** Forces the counters to be written, so the next save can tell that this one happened. */
+  touch() {
+    this.seqDirty = true;
+  }
+
+  /**
+   * The SQL for everything queued so far: a staleness check, deletes, multi-row inserts, then updates.
+   *
+   * The staleness check is optimistic locking. Every save bumps a version number stored with the
+   * document counters. If another save landed between this operation's read and its write, the
+   * counters no longer match what was read, the first statement violates commit_guard's CHECK,
+   * and the database cancels the whole batch.
+   */
   statements(): Stmt[] {
-    const out: Stmt[] = [...this.pre];
+    const out: Stmt[] = [];
+    const changes = this.pre.length + this.inserts.length + this.patches.size > 0 || this.seqDirty;
+    if (this.guard && changes) {
+      out.push({
+        sql: `INSERT INTO commit_guard (ok) SELECT 1 WHERE (SELECT value FROM settings WHERE key='sequences') IS NOT ?`,
+        args: [this.loadedSeq],
+      });
+    }
+    if (changes) {
+      this.seq._v = (this.seq._v ?? 0) + 1;
+      this.seqDirty = true;
+    }
+    out.push(...this.pre);
 
     const byTable = new Map<string, Row[]>();
     for (const { table, row } of this.inserts) {

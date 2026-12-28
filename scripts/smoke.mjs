@@ -26,6 +26,12 @@ function client() {
   return { get: (p, s) => call('GET', p, undefined, s), post: (p, b, s) => call('POST', p, b ?? {}, s), put: (p, b, s) => call('PUT', p, b ?? {}, s) };
 }
 
+/** The status and body of a request, whatever they are. For checks about what the server refuses. */
+async function raw(path, init = {}) {
+  const res = await fetch(base + path, init);
+  return { status: res.status, headers: res.headers, data: await res.json().catch(() => null) };
+}
+
 function check(label, ok, detail = '') {
   checks++;
   if (!ok) throw new Error(`FAILED: ${label} ${detail}`);
@@ -64,9 +70,9 @@ if (first.initialized) {
 await client().get('/products', 401);
 check('signed-out visitors are refused', true);
 const password = crypto.randomUUID();
-await post('/setup', { name: 'Harbour Lane Provisions Ltd', demo: true, owner: { name: 'Smoke Test', email: 'owner@smoke.example', password: 'short' } }, 400);
+await post('/setup', { name: 'Harbour Lane Coffee Roasters Ltd', demo: true, owner: { name: 'Smoke Test', email: 'owner@smoke.example', password: 'short' } }, 400);
 check('weak passwords are refused', true);
-await post('/setup', { name: 'Harbour Lane Provisions Ltd', demo: true, owner: { name: 'Smoke Test', email: 'owner@smoke.example', password } });
+await post('/setup', { name: 'Harbour Lane Coffee Roasters Ltd', demo: true, owner: { name: 'Smoke Test', email: 'owner@smoke.example', password } });
 const boot = await get('/bootstrap');
 check('demo company created and owner signed in', boot.initialized && boot.user.role === 'owner' && boot.accounts.length >= 19);
 await post('/setup', { name: 'Again', owner: { name: 'X', email: 'x@smoke.example', password } }, 409);
@@ -89,6 +95,25 @@ check('demo roles can sign in', (await sales.get('/bootstrap')).user.role === 's
 await sales.get('/users', 403);
 await sales.post('/admin/erase', {}, 403);
 check('only the owner reaches user admin and erase', true);
+
+// ----- Who may read the accounts -----
+for (const path of ['/reports/financials', '/journal', '/export/journal', '/accounts', '/finance/budget', '/finance/cashflow', '/reports/aged?kind=invoice']) await sales.get(path, 403);
+await viewer.get('/reports/financials');
+await accounts.get('/finance/budget');
+const salesDash = await sales.get('/reports/dashboard');
+check('sales cannot read the ledger, reports, budget or cash flow; the read-only role can', salesDash.bank === null && salesDash.recent.length === 0 && salesDash.todo);
+
+// ----- Security headers and sign-in limits -----
+const api = await raw('/bootstrap');
+check('API replies are never cached and carry nosniff', api.headers.get('cache-control') === 'no-store' && api.headers.get('x-content-type-options') === 'nosniff');
+const page = await fetch(base.replace(/\/api$/, '/'));
+check('pages carry a content security policy and refuse framing', (page.headers.get('content-security-policy') ?? '').includes("default-src 'self'") && page.headers.get('x-frame-options') === 'DENY');
+const guesses = [];
+for (let i = 0; i < 7; i++) guesses.push((await raw('/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'nobody@smoke.example', password: `guess-${i}-password` }) })).status);
+check('five wrong passwords, then that account is blocked for this visitor', guesses.join() === '401,401,401,401,401,429,429', guesses.join());
+const stillIn = client();
+await stillIn.post('/auth/login', { email: 'owner@smoke.example', password });
+check('other accounts are not locked out by it', (await stillIn.get('/bootstrap')).user.role === 'owner');
 
 let { products } = await books('after setup');
 
@@ -152,6 +177,42 @@ await post(`/orders/${so.id}/invoice`, {}, 400);
 check('a completed order cannot be invoiced again', true);
 await books('after sales');
 
+// ----- Long lists, big documents and bad input -----
+const pageOne = await get('/orders?kind=sale&status=all&limit=5');
+const pageTwo = await get('/orders?kind=sale&status=all&limit=5&offset=5');
+check('long lists come a page at a time', pageOne.rows.length === 5 && pageOne.total > 100 && pageTwo.rows[0].id !== pageOne.rows[0].id);
+const word = customers[0].name.split(' ')[1];
+const found = await get(`/orders?kind=sale&status=all&q=${encodeURIComponent(word)}&limit=200`);
+check('lists can be searched', found.total > 0 && found.total < pageOne.total && found.rows.every((o) => o.partner_name.includes(word)));
+const invPage = await get('/invoices?kind=invoice&status=open&limit=3');
+check('the invoice list reports the total outstanding, not just the page', invPage.rows.length === 3 && invPage.outstanding > invPage.rows.reduce((t, i) => t + i.owing, 0));
+// 60 lines is more than one database batch used to hold. It must save, deliver and invoice as one unit.
+const sixty = await post('/orders', { kind: 'purchase', partner_id: (await get('/partners?kind=supplier'))[0].id, confirm: true, lines: Array.from({ length: 60 }, () => ({ product_id: item.id, qty: 1, unit_price: 100 })) });
+await post(`/orders/${sixty.id}/ship`);
+await post(`/orders/${sixty.id}/invoice`, { partner_ref: 'SIXTY' });
+const sixtyDetail = await get(`/orders/${sixty.id}`);
+check('a 60-line order is received and billed whole', sixtyDetail.order.status === 'done' && sixtyDetail.lines.length === 60 && sixtyDetail.lines.every((l) => l.qty_moved === 1 && l.qty_invoiced === 1));
+await post('/products', { sku: 'LONG-1', name: 'x'.repeat(5000), kind: 'stock' }, 400);
+await post('/partners', { kind: 'customer', name: 'Fine name', notes: 'n'.repeat(5000) }, 400);
+check('over-long text is refused', true);
+await post('/orders', { kind: 'sale', partner_id: customers[0].id, date: '2099-01-01', lines: [{ product_id: item.id, qty: 1 }] }, 400);
+await accounts.post('/journal', { memo: 'Old', date: '1999-01-01', lines: [{ account_id: boot.accounts[0].id, debit: 100 }, { account_id: boot.accounts[1].id, credit: 100 }] }, 400);
+check('dates far in the past or future are refused', true);
+
+// ----- Two people at once -----
+// Three payments of the same invoice, and four new orders, all sent at the same moment.
+const unpaid = (await get('/invoices?kind=invoice&status=open&limit=50')).rows.find((i) => !i.is_credit && !i.paid && !i.credited);
+const json = (cl, path, body) => cl.post(path, body).then(() => 200, (e) => Number(/-> (\d+)/.exec(e.message)?.[1]));
+const pays = await Promise.all([1, 2, 3].map(() => json(accounts, `/invoices/${unpaid.id}/pay`)));
+const paidOnce = (await get(`/invoices/${unpaid.id}`)).invoice;
+check('three payments at once: the invoice is paid exactly once', pays.filter((x) => x === 200).length === 1 && paidOnce.paid === paidOnce.total, pays.join());
+const before = (await get('/orders?kind=sale&status=all&limit=1')).total;
+const racers = await Promise.all([1, 2, 3, 4].map(() => json(sales, '/orders', { kind: 'sale', partner_id: customers[2].id, lines: [{ product_id: item.id, qty: 1 }] })));
+const afterRace = await get('/orders?kind=sale&status=all&limit=10');
+const numbers = afterRace.rows.map((o) => o.number);
+check('four orders at once: each one either saves with its own number or is told to retry', racers.every((x) => x === 200 || x === 409) && afterRace.total === before + racers.filter((x) => x === 200).length && new Set(numbers).size === numbers.length, racers.join());
+await books('after simultaneous saves');
+
 // ----- Procure to pay, then send some back -----
 const po = await post('/orders', { kind: 'purchase', partner_id: suppliers[0].id, confirm: true, lines: [{ product_id: item.id, qty: 10, unit_price: 500 }] });
 await post(`/orders/${po.id}/invoice`, {}, 400);
@@ -191,6 +252,37 @@ await viewer.post('/stock/forecast/apply', { product_ids: [item.id] }, 403);
 await post('/stock/forecast/apply', { product_ids: [item.id] });
 check('suggested reorder point is applied', (await get(`/products/${item.id}`)).product.reorder_point === planned.suggested.reorder_point);
 
+const best = await get(`/products/${item.id}`);
+check('four forecasting methods are compared and the best is used', best.plan.scores.length === 4 && best.plan.scores.find((m) => m.method === best.plan.method).error <= best.plan.scores[0].error * 1.03 + 0.05);
+
+// ----- Production plan (MRP) -----
+const mrp = await get('/production/plan?weeks=6');
+const lot = (a) => mrp.rows.find((r) => r.id === a.product_id).lot_size;
+check('the production plan proposes runs and purchases in whole batches', mrp.weeks.length === 6 && mrp.actions.length > 0 && mrp.actions.every((a) => a.qty > 0 && Math.abs(a.qty / lot(a) - Math.round(a.qty / lot(a))) < 1e-6));
+const run = mrp.actions.find((a) => a.type === 'make');
+const recipe = (await get('/boms')).find((b) => b.product.id === run.product_id).bom;
+const part = mrp.rows.find((r) => r.id === recipe.lines[0].component_id);
+check('a planned production run creates demand for its components', part.dependent[run.start_week] >= run.qty * recipe.lines[0].qty / recipe.output_qty - 0.01, `${part.dependent} vs ${run.qty}`);
+check('projected stock follows from the plan', mrp.rows.every((r) => r.projected.every((v, w) => Math.abs(v - ((w ? r.projected[w - 1] : r.on_hand) + r.scheduled[w] + r.planned[w] - r.demand[w] - r.dependent[w])) < 0.01)));
+await viewer.post('/stock/reorder', { items: [{ product_id: run.product_id, qty: run.qty }] }, 403);
+const fromPlan = await post('/stock/reorder', { items: mrp.actions.filter((a) => a.start_week === 0).map((a) => ({ product_id: a.product_id, qty: a.qty })) });
+check('the plan turns into work orders and purchase orders', fromPlan.created.length > 0);
+
+// ----- Supplier performance -----
+const cards = await get('/suppliers/scorecard');
+check('every supplier with deliveries gets a score from 0 to 100', cards.length >= 6 && cards.filter((s) => s.delivered > 0).every((s) => s.score >= 0 && s.score <= 100 && 'ABCD'.includes(s.grade)) && cards.some((s) => s.grade === 'A') && cards.some((s) => s.grade === 'D'));
+const sources = await get('/suppliers/sourcing');
+const choice = sources.find((p) => p.options.length > 1 && !p.options.find((o) => o.recommended).current);
+check('each product has exactly one recommended supplier', sources.every((p) => p.options.filter((o) => o.recommended).length === 1) && !!choice);
+const pickd = choice.options.find((o) => o.recommended);
+await sales.post(`/products/${choice.product_id}/sources/use`, { supplier_id: pickd.supplier_id }, 403);
+await post(`/products/${choice.product_id}/sources/use`, { supplier_id: pickd.supplier_id });
+const switched = (await get(`/products/${choice.product_id}`)).product;
+check('switching supplier takes that supplier\'s price and lead time', switched.supplier_id === pickd.supplier_id && switched.purchase_price === pickd.price && switched.lead_time_days === pickd.lead_time_days);
+await put(`/products/${item.id}/sources`, { sources: [{ supplier_id: suppliers[0].id, price: 111, lead_time_days: 4 }, { supplier_id: suppliers[0].id, price: 99, lead_time_days: 4 }] }, 400);
+await put(`/products/${item.id}/sources`, { sources: [{ supplier_id: suppliers[0].id, price: 111, lead_time_days: 4 }, { supplier_id: suppliers[1].id, price: 99, lead_time_days: 9 }] });
+check('supplier prices can be edited; a supplier cannot be listed twice', (await get(`/products/${item.id}`)).sourcing.options.length === 2);
+
 // ----- CSV import -----
 const bad = await owner.post('/import/products', { rows: [{ sku: 'IMP-1', name: 'Imported one', sale_price: '4.50' }, { sku: '', name: 'No sku' }, { sku: 'IMP-3', name: 'Bad tax', tax_rate: '7' }] }, 400);
 check('a bad import is refused whole, with row numbers', bad.errors.length === 2 && bad.errors[0].row === 3 && !(await get('/products')).some((p) => p.sku === 'IMP-1'));
@@ -215,6 +307,39 @@ await sales.post('/journal', { memo: 'Rent', lines: [{ account_id: acct('6000'),
 await accounts.post('/journal', { memo: 'Rent', lines: [{ account_id: acct('6000'), debit: 95000 }, { account_id: acct('1000'), credit: 95000 }] });
 await post('/stock/adjust', { product_id: item.id, qty: -1, reason: 'Breakage' });
 await books('at the end');
+// ----- Budget, cash flow and the lock date -----
+const budget = await get('/finance/budget?from=2000-01&to=2099-12');
+const pnl = (await get('/reports/financials?from=2000-01-01&to=2099-12-31')).pnl;
+const actual = (type) => budget.rows.filter((r) => r.type === type).reduce((t, r) => t + r.actual, 0);
+check('budget report actuals agree with the profit and loss', actual('income') === pnl.total_income && actual('cost_of_sales') === pnl.total_cost_of_sales && actual('expense') === pnl.total_expenses && budget.rows.some((r) => r.budget > 0));
+const nextMonth = budget.last_month; // the last month that has a budget
+await sales.put('/finance/budget', { month: nextMonth, lines: [] }, 403);
+await viewer.put('/finance/budget', { month: nextMonth, lines: [] }, 403);
+await accounts.put('/finance/budget', { month: nextMonth, lines: [{ account_id: acct('4000'), amount: 1234500 }, { account_id: acct('1000'), amount: 5 }] }, 400);
+await accounts.put('/finance/budget', { month: nextMonth, lines: [{ account_id: acct('4000'), amount: 1234500 }, { account_id: acct('6000'), amount: 125000 }] });
+const oneMonth = await get(`/finance/budget?from=${nextMonth}&to=${nextMonth}`);
+check('a budget can be set for a month, on profit and loss accounts only', oneMonth.rows.find((r) => r.code === '4000').budget === 1234500 && oneMonth.rows.filter((r) => r.budget).length === 2);
+const cash = await get('/finance/cashflow?weeks=8');
+const bankNow = (await get('/reports/dashboard')).bank;
+let running = cash.opening;
+const adds = cash.rows.every((r) => (running += r.receipts - r.payments - r.ordered - r.overheads + r.forecast_receipts - r.forecast_payments) === r.balance_with_forecast);
+check('cash-flow forecast starts from the bank balance and adds up', cash.opening === bankNow && cash.rows.length === 8 && adds && cash.rows.some((r) => r.overheads > 0));
+const baseline = await get('/finance/baseline');
+check('scenario baseline is a monthly average', baseline.sales > 0 && baseline.cost_of_sales > 0 && baseline.overheads > 0 && baseline.sales > baseline.cost_of_sales);
+const day = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+await put('/settings/company', { lock_date: day(30) }, 400);
+await accounts.put('/settings/company', { lock_date: day(-3) }, 403);
+await put('/settings/company', { lock_date: day(-3) });
+const rent = { memo: 'Rent', lines: [{ account_id: acct('6000'), debit: 100 }, { account_id: acct('1000'), credit: 100 }] };
+await accounts.post('/journal', { ...rent, date: day(-10) }, 400);
+await accounts.post('/journal', { ...rent, date: day(-3) }, 400);
+await post('/stock/adjust', { product_id: item.id, qty: 1, reason: 'Backdated', date: day(-5) }, 400);
+await accounts.post('/journal', { ...rent, date: day(-2) });
+await put('/settings/company', { lock_date: '' });
+await accounts.post('/journal', { ...rent, date: day(-10) });
+check('nothing can be posted on or before the lock date', true);
+await books('after planning and locking');
+
 const dash = await get('/reports/dashboard');
 check('dashboard loads', dash.months.length === 6 && dash.bank > 0);
 const exported = await get('/export/journal');

@@ -13,24 +13,35 @@ export async function mustFind(db: D1Database, sql: string, id: string, what: st
   return row;
 }
 
-/** Loads what the posting engine needs: account roles, document counters, tax rates and products. */
+/** Loads what the posting engine needs: account roles, document counters, tax rates, products and the lock date. */
 export async function loadCtx(db: D1Database): Promise<Ctx> {
-  const [accounts, seq, tax, products] = await db.batch<Row>([
+  const [accounts, seq, tax, products, company] = await db.batch<Row>([
     db.prepare('SELECT id, role FROM accounts WHERE role IS NOT NULL'),
     db.prepare("SELECT value FROM settings WHERE key='sequences'"),
     db.prepare('SELECT id, rate FROM tax_codes'),
     db.prepare('SELECT * FROM products'),
+    db.prepare("SELECT value FROM settings WHERE key='company'"),
   ]);
-  return new Ctx(
+  const ctx = new Ctx(
     Object.fromEntries(accounts.results.map((a) => [a.role, a.id])),
     seq.results[0] ? JSON.parse(seq.results[0].value) : {},
     new Map(tax.results.map((t) => [t.id, t.rate])),
     new Map(products.results.map((p) => [p.id, p])),
   );
+  ctx.loadedSeq = seq.results[0]?.value ?? null;
+  ctx.lockDate = company.results[0] ? JSON.parse(company.results[0].value).lock_date ?? '' : '';
+  ctx.today = today();
+  return ctx;
 }
 
-/** Saves everything the Ctx queued. Each batch is a transaction: all of it lands or none of it does. */
-export async function commit(db: D1Database, ctx: Ctx, batchSize = 60) {
+/** Saves everything the Ctx queued as ONE batch, which D1 runs as a transaction: all of it lands or none of it does. */
+export async function commit(db: D1Database, ctx: Ctx) {
+  const stmts = ctx.statements().map((s) => db.prepare(s.sql).bind(...s.args));
+  if (stmts.length) await db.batch(stmts);
+}
+
+/** Only for building a company from scratch: thousands of rows, written in several batches into empty tables. */
+export async function commitInChunks(db: D1Database, ctx: Ctx, batchSize = 90) {
   const stmts = ctx.statements().map((s) => db.prepare(s.sql).bind(...s.args));
   for (let i = 0; i < stmts.length; i += batchSize) await db.batch(stmts.slice(i, i + batchSize));
 }
@@ -47,7 +58,14 @@ export function dateOr(v: unknown, fallback = today()): string {
   return v;
 }
 
-export function need(v: unknown, label: string): string {
+export function need(v: unknown, label: string, max = 200): string {
   if (typeof v !== 'string' || !v.trim()) throw new AppError(`${label} is required.`);
-  return v.trim();
+  return clip(v, label, max);
+}
+
+/** Optional text, trimmed, refused if it is longer than a sensible limit. */
+export function clip(v: unknown, label: string, max = 200): string {
+  const text = v == null ? '' : String(v).trim();
+  if (text.length > max) throw new AppError(`${label} can be at most ${max} characters.`);
+  return text;
 }

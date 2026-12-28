@@ -53,6 +53,20 @@ export function Settings() {
       </div>
 
       <div className="section">
+        <h2>Closing the books</h2>
+        <p className="lead">
+          Once a period has been reported, nothing should be posted into it. Set a lock date and the system refuses any delivery, invoice,
+          payment or journal dated on or before it. Leave it empty to allow any date.
+        </p>
+        <div className="form-grid" style={{ maxWidth: 720 }}>
+          <Field label="Lock everything up to and including">
+            <input type="date" value={f.lock_date ?? ''} max={app.today} onChange={(e) => setF({ ...f, lock_date: e.target.value })} />
+          </Field>
+        </div>
+        <p><button className="btn primary" disabled={save.busy} onClick={saveCompany}>Save lock date</button></p>
+      </div>
+
+      <div className="section">
         <h2>Tax rates</h2>
         <p className="lead">Each product carries one of these. The rate is copied onto an order line when the order is written, so later changes never alter old documents.</p>
         <div className="sheet" style={{ maxWidth: 520 }}>
