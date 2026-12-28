@@ -1,7 +1,18 @@
 # Granary ERP
 
-A small, complete ERP for a trading or light-manufacturing business: sales, purchasing, inventory,
-production and double-entry accounting in one system, with production planning, supplier scoring,
+**The business problem.** A small manufacturer usually runs on separate spreadsheets: one for orders,
+one for stock, one for suppliers, and an accounts package that knows about none of them. The same sale
+gets typed three times, the stock figure is whatever someone last remembered to change, and nobody
+can say what a product really costs to make or whether next month's rent is covered.
+
+**The solution.** One system in which a business event is recorded once and everything else follows
+from it. Deliver an order and stock falls, the cost of those goods becomes an expense, and the
+customer can be invoiced, with no retyping. On top of that single set of records sit the things a
+manager needs: what to make and buy next, which suppliers to trust, and whether the business is on
+budget and will have cash.
+
+Granary is a small, complete ERP for a trading or light-manufacturing business: sales, purchasing,
+inventory, production and double-entry accounting, with production planning, supplier scoring,
 budgets, a cash-flow forecast, user roles and an audit trail. It runs on Cloudflare Workers with a D1
 (SQLite) database and a React front end.
 
@@ -13,8 +24,9 @@ engine the live app uses, so every number in it reconciles.
 It is also built to teach. Every document shows the journal entries and stock movements it posted, drawn
 as T-accounts, and there is a built-in guide with exercises under "How an ERP works".
 
-The [`analytics/`](analytics/) folder holds three projects that use the same data: a SQL reporting model
-with graded questions, a Power BI build guide, and a Python forecasting engine.
+The [`analytics/`](analytics/) folder holds four projects that use the same data: a SQL reporting model
+with graded questions (SQLite and PostgreSQL), an Excel financial model, a Power BI build guide, and a
+Python forecasting engine.
 
 ![A sales order showing its progress, its deliveries and invoices, and the ledger entries it posted as T-accounts](docs/screenshots/sales-order.png)
 
@@ -73,7 +85,8 @@ the receivable and payable accounts. It also sends requests at the same moment t
 twice, checks what each role is refused, and checks the security headers.
 
 GitHub Actions runs both on every push, then rebuilds the analytics warehouse, reconciles it to the
-ledgers and runs every SQL answer.
+ledgers and runs every SQL answer. A second job loads the model into PostgreSQL and checks that all
+26 PostgreSQL answers match the SQLite ones.
 
 ## Deploy to Cloudflare
 
@@ -118,7 +131,7 @@ flowchart TD
 | Business rules | Plain TypeScript functions with no database access |
 | Database | Cloudflare D1 (SQLite), 25 tables, versioned migrations |
 | Tests | Vitest, an end-to-end Node script, GitHub Actions |
-| Analytics | SQL (SQLite), Python (pandas, statsmodels), Power BI |
+| Analytics | SQL (SQLite and PostgreSQL), Excel, Python (pandas, statsmodels), Power BI |
 
 ```
 migrations/                Database schema, one file per version
@@ -139,7 +152,7 @@ src/
 tests/engine.test.ts       Unit tests
 scripts/smoke.mjs          End-to-end test
 scripts/export-demo.ts     Writes the demo company to a SQLite file for the analytics projects
-analytics/                 SQL reporting model and questions, Power BI guide, Python forecasting engine
+analytics/                 SQL reporting model and questions, Excel model, Power BI guide, Python forecasting engine
 ```
 
 ### Design decisions
@@ -257,7 +270,8 @@ with. Changing a product's price later does not alter history.
 
 | Project | What is in it |
 |---|---|
-| [SQL](analytics/sql/) | A star schema built from the ERP's tables in plain SQL, reconciled to the ledgers, and 26 graded questions from `SELECT` to window functions with checked answers |
+| [SQL](analytics/sql/) | A star schema built from the ERP's tables in plain SQL, reconciled to the ledgers, and 26 graded questions from `SELECT` to window functions. Answered for SQLite and for PostgreSQL, with a script that checks the two agree |
+| [Excel](analytics/excel/) | A financial model with live formulas: budget against actual (`SUMIFS`), a product lookup (`INDEX`, `MATCH`, `XLOOKUP`), a PivotTable and a scenario sheet |
 | [Power BI](analytics/powerbi/) | A build guide for a three-page report: the model, about 40 DAX measures, page layouts, and reference figures to check against. There is no `.pbix`; Power BI Desktop is needed to build one |
 | [Forecasting](analytics/forecasting/) | Seven methods, from naive to Holt-Winters and ARIMA, tested by rolling-origin validation, with the scores, charts and a plain account of where the results mislead |
 
@@ -283,6 +297,7 @@ Still open:
 - The production plan assumes unlimited capacity: it does not know how many batches the roaster can do in a day
 - The cash-flow forecast leaves out tax payments and assumes customers pay on their due date
 - The Power BI measures were written against the model but not run in Power BI Desktop
+- The Excel model was checked by recalculating it in LibreOffice, not opened in Excel itself
 
 Missing on purpose:
 

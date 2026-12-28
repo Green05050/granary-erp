@@ -21,7 +21,7 @@ SELECT invoice_number, credit_reason, SUM(net_amount) AS credited
 FROM fact_sales
 WHERE is_credit_note = 1 AND date_key BETWEEN 20261201 AND 20261231
 GROUP BY invoice_number, credit_reason
-ORDER BY credited;
+ORDER BY credited, invoice_number;   -- the number breaks ties, so the order is the same every time
 
 -- ============================================================ Level 2: aggregates, GROUP BY, HAVING
 
@@ -257,7 +257,7 @@ SELECT su.supplier_name,
 FROM fact_purchase_orders po
 JOIN dim_supplier su ON su.supplier_key = po.supplier_key
 GROUP BY su.supplier_name
-ORDER BY on_time_pct DESC, average_days_late;
+ORDER BY on_time_pct DESC, average_days_late, su.supplier_name;
 
 -- Q23. Stock on hand of House Blend 250g at the end of each month in 2026.
 --      Stock is not stored anywhere by date. It is the running total of every movement up to that day.

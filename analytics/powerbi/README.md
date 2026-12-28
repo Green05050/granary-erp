@@ -1,5 +1,23 @@
 # Power BI report: build guide
 
+**The business problem.** The managers of Harbour Lane Coffee Roasters want to explore the figures
+themselves: click a year, a product or a customer type and see every chart follow, without asking
+someone to write a query each time.
+
+**The solution.** A three-page interactive report on the reporting model: sales, finance and
+operations. This folder holds the design: the data model, the measures, the page layouts and
+reference figures to check the finished report against.
+
+```mermaid
+flowchart LR
+  C[analytics/data/csv<br/>12 files] -->|Get data| M[Star schema model<br/>16 relationships]
+  M --> D[39 DAX measures]
+  D --> P1[Sales overview]
+  D --> P2[Finance]
+  D --> P3[Operations]
+  S[Slicers: year, category, segment] --> P1 & P2 & P3
+```
+
 This folder holds everything needed to build a three-page Power BI report on the warehouse:
 the data model, the measures in [`measures.dax`](measures.dax), the page layouts, and reference
 figures to check your report against.

@@ -1,5 +1,23 @@
 # Demand forecasting engine
 
+**The business problem.** Harbour Lane Coffee Roasters has to decide each week how much green
+coffee to buy and how many bags to roast. Order too little and customers go without; order too
+much and cash sits on the shelf going stale. Both decisions rest on a forecast, and nobody has
+checked how good the forecast is.
+
+**The solution.** A script that tries seven forecasting methods on each product, tests each one
+on weeks it has not seen, and reports which to trust and by how much.
+
+```mermaid
+flowchart LR
+  W[(warehouse.sqlite)] --> S[Weekly demand<br/>per product]
+  S --> V[Rolling-origin validation<br/>7 methods, 11 tests each]
+  V --> A[accuracy.csv<br/>MAE, RMSE, MASE, bias]
+  V --> B[Best method per product]
+  B --> F[forecasts.csv<br/>next 12 weeks]
+  A & F --> C[Charts]
+```
+
 [`forecast.py`](forecast.py) forecasts weekly demand for each finished product at Harbour Lane
 Coffee Roasters, and net sales for the business as a whole. It tests seven methods on three years
 of history, picks the best for each series, and forecasts the next twelve weeks.

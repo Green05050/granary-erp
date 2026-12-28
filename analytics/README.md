@@ -1,10 +1,12 @@
 # Analytics on the Granary data
 
-Three projects that sit on top of the ERP and use its data:
+Four projects that sit on top of the ERP and use its data. Each folder has its own README that
+starts with the business problem it solves.
 
 | Folder | What it is | Tools |
 |---|---|---|
-| [`sql/`](sql/) | A reporting model (star schema) built from the ERP's tables, and 26 graded SQL questions with checked answers | SQL (SQLite) |
+| [`sql/`](sql/) | A reporting model (star schema) built from the ERP's tables, and 26 graded SQL questions answered for both SQLite and PostgreSQL | SQL, SQLite, PostgreSQL |
+| [`excel/`](excel/) | A financial model: budget against actual, a product lookup, a PivotTable and a scenario sheet, all live formulas | Excel |
 | [`powerbi/`](powerbi/) | A build guide for a three-page Power BI report on that model, with the DAX measures and figures to check against | Power BI, DAX |
 | [`forecasting/`](forecasting/) | A demand forecasting engine that tests seven methods by rolling-origin validation | Python, pandas, statsmodels |
 
@@ -24,6 +26,8 @@ data/warehouse.sqlite     the star schema: 7 fact tables and 5 dimensions
 data/csv/*.csv            the same tables as CSV, for Power BI
       |
       +--> sql/02_solutions.sql        python analytics/sql/run_solutions.py
+      +--> sql/postgres/               python analytics/sql/postgres/load.py, then check.py
+      +--> excel/                      python analytics/excel/build_model.py
       +--> powerbi/                    load the CSVs into Power BI Desktop
       +--> forecasting/forecast.py     python analytics/forecasting/forecast.py
 ```
