@@ -67,7 +67,7 @@ def load():
            ORDER BY 1, 3""", db, parse_dates=["month"])
     products = pd.read_sql_query(
         """SELECT p.sku, p.product_name, p.category, p.product_type, p.list_price,
-                  ROUND(COALESCE(SUM(CASE WHEN s.is_credit_note = 0 THEN s.cost_amount END) / NULLIF(SUM(CASE WHEN s.is_credit_note = 0 THEN s.quantity END), 0), 2), 0) AS unit_cost
+                  ROUND(COALESCE(SUM(CASE WHEN s.is_credit_note = 0 THEN s.cost_amount END) / NULLIF(SUM(CASE WHEN s.is_credit_note = 0 THEN s.quantity END), 0), 0), 2) AS unit_cost
            FROM dim_product p JOIN fact_sales s USING (product_key) GROUP BY 1, 2, 3, 4, 5 ORDER BY p.category, p.sku""", db)
     accounts = pd.read_sql_query("SELECT CAST(code AS INTEGER) AS code, account_name, account_type FROM dim_account WHERE statement = 'Profit and loss' ORDER BY code", db)
     db.close()

@@ -48,7 +48,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
         <label>
           <input type="radio" name="demo" checked={f.demo} onChange={() => set({ demo: true, name: 'Harbour Lane Coffee Roasters Ltd' })} />
           <b>Demo company</b>
-          <span>A fictional food and gift wholesaler with customers, suppliers, stock and a full ledger. Visitors can sign in as ready-made roles.</span>
+          <span>A fictional coffee roastery with customers, suppliers, stock, recipes and a full ledger. Visitors can sign in as ready-made roles.</span>
         </label>
         <label>
           <input type="radio" name="demo" checked={!f.demo} onChange={() => set({ demo: false, name: '' })} />
