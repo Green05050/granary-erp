@@ -345,7 +345,7 @@ export function Trace({ trace }: { trace: { entries: any[]; moves: any[] } }) {
                       <td className="nowrap">{date(m.date)}</td>
                       <td><Link to={`/inventory/products/${m.product_id}`}>{m.product_name}</Link><div className="small muted">{m.ref_number}</div></td>
                       <td className={'r nowrap' + (m.qty < 0 ? ' neg' : '')}>{m.qty > 0 ? '+' : ''}{qty(m.qty)} {m.uom}</td>
-                      <td className="r">{money(m.value)}</td>
+                      <td className="r nowrap">{money(m.value)}</td>
                     </tr>
                   ))}
                 </tbody>

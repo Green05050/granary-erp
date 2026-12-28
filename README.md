@@ -12,6 +12,13 @@ day by day through the same posting engine the live app uses, so every number in
 It is also built to teach. Every document shows the journal entries and stock movements it posted, drawn
 as T-accounts, and there is a built-in guide with exercises under "How an ERP works".
 
+![A sales order showing its progress, its deliveries and invoices, and the ledger entries it posted as T-accounts](docs/screenshots/sales-order.png)
+
+| | |
+|---|---|
+| ![Dashboard](docs/screenshots/dashboard.png) | ![Demand forecast and suggested reorder points](docs/screenshots/forecast.png) |
+| ![Credit note with returned goods](docs/screenshots/credit-note.png) | ![Sign-in page with demo roles](docs/screenshots/sign-in.png) |
+
 ## What it does
 
 | Area | Features |
@@ -71,6 +78,31 @@ npm run deploy                        # builds, applies migrations to the remote
 Open the site and complete the first-run screen. Whoever does that becomes the owner, so do it straight away.
 
 ## How it is put together
+
+Sales, purchasing, production and finance never change stock or money directly. Each hands a document to
+the posting engine, which checks the business rules and writes to the two ledgers in one transaction.
+Reports and the forecast are recalculated from the ledgers every time they are opened.
+
+```mermaid
+flowchart TD
+  S[Sales<br/>orders, deliveries, invoices] --> E
+  P[Purchasing<br/>orders, receipts, bills] --> E
+  M[Production<br/>recipes, work orders] --> E
+  F[Finance<br/>payments, journals, credit notes] --> E
+  E[Posting engine<br/>checks the rules, writes stock and money in one transaction]
+  E --> SL[(Stock ledger<br/>every movement of goods, with its value)]
+  E --> GL[(General ledger<br/>every debit and credit, always in balance)]
+  SL --> SV[Stock on hand, reorder list, forecast]
+  GL --> RV[Profit and loss, balance sheet, debts]
+```
+
+| Layer | Technology |
+|---|---|
+| Screens | React 18, TypeScript, Vite |
+| API | Hono on Cloudflare Workers |
+| Business rules | Plain TypeScript functions with no database access |
+| Database | Cloudflare D1 (SQLite), 21 tables, versioned migrations |
+| Tests | Vitest, an end-to-end Node script, GitHub Actions |
 
 ```
 migrations/                Database schema, one file per version
@@ -172,9 +204,28 @@ with. Changing a product's price later does not alter history.
 - The demo roles have no password; they exist only while the company is the demo and cannot reach users,
   settings or the erase function.
 
+## How this was built
+
+Scope, modules and feature priorities were set by Orhun Ozyurek. The code was written with Claude,
+Anthropic's AI model, and then audited; the audit's findings are listed under Known limits.
+
 ## Known limits
 
-This is a learning and portfolio project, not accounting software to run a real company on. Missing on purpose:
+This is a learning and portfolio project, not accounting software to run a real company on.
+
+Found by audit and not yet fixed:
+
+- A save is split into groups of 60 database statements, so a document with more than about 25 lines is not
+  saved all-or-nothing
+- No security headers (content security policy, frame protection) are sent
+- No limit on sign-in attempts per visitor, and the account lockout can be used to lock out its real owner
+- Simultaneous actions on the same record are stopped only by unique journal numbers, with an unhelpful message
+- Any date is accepted; there are no accounting periods to close
+- Lists stop at 300 to 500 rows with no paging
+- Text fields have no length limit, and CSV exports do not neutralise cells that begin with a formula character
+- The screens have no automated tests and share no type definitions with the API
+
+Missing on purpose:
 
 - Password reset by email, two-factor sign-in, and per-record permissions (every role can read everything)
 - Multiple warehouses, batches, serial numbers, expiry dates
