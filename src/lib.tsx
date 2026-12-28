@@ -1,15 +1,23 @@
 // Shared pieces: API client, app context, formatting, and small UI components.
 import { Component, ReactNode, createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { demoRole } from './demo/role';
 
 // ---------- API ----------
 
-async function request(method: string, path: string, body?: unknown, attempt = 0): Promise<any> {
-  const res = await fetch('/api' + path, {
+/** In the demo, the visitor's own copy in this browser answers. Otherwise the server does. */
+async function send(method: string, path: string, body?: unknown): Promise<Response> {
+  const role = demoRole();
+  if (role) return (await import('./demo')).handle(role, method, path, body);
+  return fetch('/api' + path, {
     method,
     headers: body ? { 'content-type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
+}
+
+async function request(method: string, path: string, body?: unknown, attempt = 0): Promise<any> {
+  const res = await send(method, path, body);
   const data: any = await res.json().catch(() => ({ error: 'The server sent an unreadable reply.' }));
   if (res.status === 401 && path !== '/auth/login') window.dispatchEvent(new Event('granary:signed-out')); // session ended
   // The server refused the save because someone else saved first. Nothing was written, so try once more.

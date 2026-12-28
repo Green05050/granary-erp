@@ -1,6 +1,8 @@
+import type { User } from './auth';
 import { AppError, Ctx, Row } from './core/ctx';
 
-export type Env = { DB: D1Database; ASSETS: Fetcher };
+/** `demoUser` exists only when this code runs inside a demo visitor's browser (src/demo). The Worker never has it. */
+export type Env = { DB: D1Database; ASSETS?: Fetcher; demoUser?: User };
 
 export const all = async (db: D1Database, sql: string, ...args: unknown[]) =>
   (await db.prepare(sql).bind(...args).all<Row>()).results;

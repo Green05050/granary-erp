@@ -71,15 +71,16 @@ API (`wrangler dev`, port 8787) and the front end (`vite`, port 5173) together.
 ## Tests
 
 ```bash
-npm test               # 20 unit tests for the posting engine, forecasting, production planning and controls
-npm run smoke          # 114 end-to-end checks against http://localhost:8787
+npm test               # 25 tests: the posting engine, forecasting, production planning, controls and the private demo
+npm run smoke          # 115 end-to-end checks against http://localhost:8787
 ```
 
-The unit tests need no database or server, because the business rules are plain functions.
+The unit tests need no database or server, because the business rules are plain functions. The demo tests
+run the real API on two visitors' copies side by side and check that neither sees the other's changes.
 
 The end-to-end test needs a system that has not been set up yet. Locally, delete the `.wrangler` folder,
 run `npm run db:migrate`, start `npx wrangler dev --port 8787`, then run it. It creates the demo company,
-signs in as several roles, and walks every flow. After each one it checks that the trial balance
+adds staff with different roles, and walks every flow. After each one it checks that the trial balance
 balances, that stock value equals the inventory accounts, and that customer and supplier balances equal
 the receivable and payable accounts. It also sends requests at the same moment to prove nothing is saved
 twice, checks what each role is refused, and checks the security headers.
@@ -130,6 +131,7 @@ flowchart TD
 | API | Hono on Cloudflare Workers |
 | Business rules | Plain TypeScript functions with no database access |
 | Database | Cloudflare D1 (SQLite), 25 tables, versioned migrations |
+| Demo | The same API and SQLite (sql.js) running in the visitor's browser |
 | Tests | Vitest, an end-to-end Node script, GitHub Actions |
 | Analytics | SQL (SQLite and PostgreSQL), Excel, Python (pandas, statsmodels), Power BI |
 
@@ -143,13 +145,16 @@ worker/
   queries.ts               Demand history, supplier scorecard and sourcing recommendation
   auth.ts                  Password hashing, sessions, roles, permissions and sign-in limits
   seed.ts                  Chart of accounts and the demo company simulation
-  index.ts                 App entry: sign-in check, CSRF check, audit trail, nightly demo rebuild
+  app.ts                   The API: sign-in check, CSRF check, audit trail, routes
+  index.ts                 Worker entry: serves the API, nightly demo rebuild
   routes/                  HTTP API (Hono), one file per area
   reports.ts               Dashboard, financial statements, aged debt
 src/
   lib.tsx                  API client, formatting, CSV, shared components, the T-account view
   pages/                   One file per area of the app
-tests/engine.test.ts       Unit tests
+  demo/                    The private demo: the API and an SQLite database inside the visitor's browser
+tests/engine.test.ts       Unit tests for the business rules
+tests/demo.test.ts         The API on two private demo copies, side by side
 scripts/smoke.mjs          End-to-end test
 scripts/export-demo.ts     Writes the demo company to a SQLite file for the analytics projects
 analytics/                 SQL reporting model and questions, Excel model, Power BI guide, Python forecasting engine
@@ -195,6 +200,14 @@ what a role cannot do. Each change is written to an activity log with the user's
 reads that number when it starts, and its first SQL statement fails a `CHECK` constraint if the number has
 moved, which cancels the whole batch. The loser is told to retry and the screen does so once by itself.
 This is optimistic locking: no locks are held, and nothing is ever saved on top of data it did not see.
+
+**Every demo visitor gets their own company.** Choosing a demo role builds a private copy of the demo company in
+an SQLite database inside the visitor's browser, and the same API code the Worker runs answers from it there.
+`src/demo/d1.ts` makes that database look like D1, so no business rule is written twice. Visitors can change
+anything without seeing each other's work, nothing they type reaches the server, and a busy demo costs nothing to
+host. The copy is kept in that browser for seven days, or until the visitor chooses "Start over". The code and
+SQLite (about 400 kB compressed) are downloaded only when someone opens the demo. The owner still signs in to the
+company on the server, which is rebuilt every night while it is the demo.
 
 **Closed periods stay closed.** The owner can set a lock date. Nothing can be posted on or before it,
 whether a delivery, an invoice, a payment or a journal. Dates before 2000 or more than a year ahead are
@@ -258,11 +271,10 @@ with. Changing a product's price later does not alter history.
   in ten minutes.
 - Requests that change data are refused if they come from another site's origin.
 - Pages are sent with a content security policy that allows scripts, styles and fonts from this site only,
-  and may not be shown inside a frame. API replies are never cached.
+  and may not be shown inside a frame. It also allows WebAssembly, which the demo's SQLite needs. API replies are never cached.
 - Text fields have length limits, and CSV exports put an apostrophe in front of any typed text that a
   spreadsheet would read as a formula.
-- The demo roles have no password; they exist only while the company is the demo and cannot reach users,
-  settings or the erase function.
+- The demo roles cannot sign in to the server at all. They work only on the visitor's own copy, in their browser.
 
 ## Analytics projects
 

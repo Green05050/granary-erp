@@ -1,5 +1,6 @@
 // First-run setup, sign-in, and changing your password.
 import { useState } from 'react';
+import { setDemoRole } from '../demo/role';
 import { Field, Modal, api, useAction, useApp } from '../lib';
 
 export const CURRENCIES = ['GBP', 'EUR', 'USD', 'TRY', 'AED', 'SAR', 'CAD', 'AUD'];
@@ -86,7 +87,7 @@ const ROLE_NOTES: Record<string, string> = {
   viewer: 'Can look at everything and change nothing',
 };
 
-export function Login({ company, demoRoles, onDone }: { company: { name: string; demo: boolean }; demoRoles: { role: string; name: string; label: string }[]; onDone: () => void }) {
+export function Login({ company, demoRoles, onDone }: { company: { name: string; demo: boolean; currency?: string; locale?: string; tax_name?: string }; demoRoles: { role: string; name: string; label: string }[]; onDone: () => void }) {
   const [f, setF] = useState({ email: '', password: '' });
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -101,6 +102,11 @@ export function Login({ company, demoRoles, onDone }: { company: { name: string;
       setBusy('');
     }
   };
+  const openDemo = async (role: string) => {
+    const demo = await import('../demo').catch(() => { throw new Error('The demo could not be downloaded. Check your connection and try again.'); });
+    await demo.start({ currency: company.currency, locale: company.locale, tax_name: company.tax_name });
+    setDemoRole(role);
+  };
   return (
     <div className="setup login">
       <h1>Granary</h1>
@@ -111,13 +117,14 @@ export function Login({ company, demoRoles, onDone }: { company: { name: string;
         <>
           <h2 className="login-h">Try the demo as</h2>
           <p className="muted" style={{ margin: '0 0 12px' }}>
-            Each role can change different things, the way jobs are split in a real company. The demo data is rebuilt every night.
+            You get your own private copy of the company, kept in this browser. Change anything you like: nobody else sees it.
+            Each role can change different things, the way jobs are split in a real company, and you can switch between them.
           </p>
           <div className="roles">
             {demoRoles.map((r) => (
-              <button key={r.role} className="role" disabled={!!busy} onClick={() => go(r.role, () => api.post('/auth/demo', { role: r.role }))}>
+              <button key={r.role} className="role" disabled={!!busy} onClick={() => go(r.role, () => openDemo(r.role))}>
                 <b>{r.label}</b>
-                <span>{ROLE_NOTES[r.role]}</span>
+                <span>{busy === r.role ? 'Preparing your copy…' : ROLE_NOTES[r.role]}</span>
               </button>
             ))}
           </div>

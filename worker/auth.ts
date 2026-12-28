@@ -93,7 +93,7 @@ export async function currentUser(db: D1Database, cookieHeader: string | null | 
   if (!token) return null;
   const row = await first(
     db,
-    `SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1`,
+    `SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1 AND u.is_demo = 0`,
     await hashToken(token), new Date().toISOString(),
   );
   return row ? toUser(row) : null;
@@ -184,7 +184,16 @@ const DEMO_USERS: [role: string, name: string][] = [
   ['warehouse', 'Jo Baptiste'], ['accounts', 'Imran Seth'], ['viewer', 'Priya Dane'],
 ];
 
-/** SQL to (re)create the demo sign-ins. They have no password; the sign-in page offers them as buttons. */
+/** The person a visitor plays in their own copy of the demo. */
+export async function findDemoUser(db: D1Database, role: string): Promise<User | null> {
+  const row = await first(db, 'SELECT * FROM users WHERE is_demo = 1 AND active = 1 AND role = ?', role);
+  return row ? toUser(row) : null;
+}
+
+/**
+ * SQL to (re)create the demo people. They cannot sign in to the server. The sign-in page offers them as
+ * buttons, and each visitor plays them in a private copy of the demo inside their own browser.
+ */
 export function demoUserStatements(db: D1Database) {
   const now = new Date().toISOString();
   return DEMO_USERS.map(([role, name]) =>

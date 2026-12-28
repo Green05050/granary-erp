@@ -85,13 +85,21 @@ await again.post('/auth/logout');
 await again.get('/products', 401);
 check('signing out ends the session', true);
 
-const sales = client();
-await sales.post('/auth/demo', { role: 'sales' });
-const accounts = client();
-await accounts.post('/auth/demo', { role: 'accounts' });
-const viewer = client();
-await viewer.post('/auth/demo', { role: 'viewer' });
-check('demo roles can sign in', (await sales.get('/bootstrap')).user.role === 'sales');
+/** The owner adds a member of staff, who then signs in with their own password. */
+async function staffMember(role) {
+  const email = `${role}@smoke.example`, secret = crypto.randomUUID(), person = client();
+  await post('/users', { name: `Smoke ${role}`, email, role, password: secret });
+  await person.post('/auth/login', { email, password: secret });
+  return person;
+}
+const sales = await staffMember('sales');
+const accounts = await staffMember('accounts');
+const viewer = await staffMember('viewer');
+check('staff with different roles can sign in', (await sales.get('/bootstrap')).user.role === 'sales');
+const offered = await client().get('/bootstrap');
+check('the sign-in page offers the six demo roles', offered.demo_roles.length === 6 && offered.user === null);
+await client().post('/auth/demo', { role: 'manager' }, 401);
+check('demo visitors cannot sign in to the server: their copy lives in their own browser', true);
 await sales.get('/users', 403);
 await sales.post('/admin/erase', {}, 403);
 check('only the owner reaches user admin and erase', true);

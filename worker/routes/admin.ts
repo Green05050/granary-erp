@@ -9,7 +9,7 @@ import { adjustStock } from '../core/engine';
 import { SERVICE_LEVELS } from '../core/forecast';
 import { all, clip, commit, commitInChunks, dateOr, first, loadCtx, need, today } from '../db';
 import { AppEnv, Ctxt, audit, body, can } from '../http';
-import { BUSINESS_TABLES, Company, USER_TABLES, buildCompany } from '../seed';
+import { BUSINESS_TABLES, Company, DEMO_COMPANY_NAME, USER_TABLES, buildCompany } from '../seed';
 
 export const admin = new Hono<AppEnv>();
 
@@ -60,6 +60,9 @@ async function rebuild(db: D1Database, company: Company, standardRate: number) {
   if (company.demo) await db.batch(demoUserStatements(db));
 }
 
+/** Fills an empty database with the demo company. Used for each visitor's own copy, in their browser. */
+export const buildDemo = (db: D1Database, settings: Row) => rebuild(db, companyFrom({ ...settings, name: DEMO_COMPANY_NAME, demo: true }), 0.2);
+
 /** Called nightly by the cron trigger. Does nothing unless the company is the demo. */
 export async function rebuildDemo(db: D1Database) {
   const company = await getCompany(db);
@@ -77,7 +80,9 @@ admin.get('/bootstrap', async (c) => {
   const user = c.get('user');
   if (!user) {
     const demo = company.demo ? await all(db, `SELECT role, name FROM users WHERE is_demo = 1 AND active = 1 ORDER BY CASE role WHEN 'manager' THEN 0 WHEN 'viewer' THEN 9 ELSE 1 END, name`) : [];
-    return c.json({ initialized: true, user: null, company: { name: company.name, demo: company.demo }, demo_roles: demo.map((d) => ({ ...d, label: ROLE_LABELS[d.role] })) });
+    // The demo's currency and tax name are public so that each visitor's own copy matches it. A real company's stay private.
+    const settings = company.demo ? { currency: company.currency, locale: company.locale, tax_name: company.tax_name } : {};
+    return c.json({ initialized: true, user: null, company: { name: company.name, demo: company.demo, ...settings }, demo_roles: demo.map((d) => ({ ...d, label: ROLE_LABELS[d.role] })) });
   }
   const [tax, accounts] = await Promise.all([
     all(db, 'SELECT * FROM tax_codes ORDER BY rate DESC'),
@@ -113,20 +118,6 @@ admin.post('/auth/login', async (c) => {
   c.header('Set-Cookie', await startSession(c.env.DB, user.id, isSecure(c)));
   c.set('user', user);
   audit(c, 'Signed in');
-  return c.json({ ok: true });
-});
-
-/** The demo company lets visitors sign in as a ready-made role without a password. */
-admin.post('/auth/demo', async (c) => {
-  const b = await body(c);
-  const company = await getCompany(c.env.DB);
-  if (!company?.demo) throw new AppError('Demo sign-in is only available on the demo company.', 403);
-  await throttle(c.env.DB, visitor(c));
-  const row = await first(c.env.DB, 'SELECT * FROM users WHERE is_demo = 1 AND active = 1 AND role = ?', String(b.role));
-  if (!row) throw new AppError('That demo role does not exist.', 404);
-  c.header('Set-Cookie', await startSession(c.env.DB, row.id, isSecure(c)));
-  c.set('user', { id: row.id, email: row.email, name: row.name, role: row.role, is_demo: 1, permissions: ROLE_PERMISSIONS[row.role] });
-  audit(c, 'Signed in to the demo');
   return c.json({ ok: true });
 });
 

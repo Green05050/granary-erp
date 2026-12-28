@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { AppContext, Boot, ErrorBoundary, Loading, Permission, api } from './lib';
+import { demoRole, setDemoRole } from './demo/role';
 import { Login, PasswordModal, Setup } from './pages/Auth';
 import { Dashboard } from './pages/Dashboard';
 import { AccountLedger, Accounts, Journal, Reports } from './pages/Finance';
@@ -39,7 +40,13 @@ export function App() {
   const location = useLocation();
 
   const refresh = useCallback(() => {
-    api.get('/bootstrap').then(setBoot, (e) => setError(e.message));
+    api.get('/bootstrap').then(setBoot, (e) => {
+      // If this browser cannot open its copy of the demo, go back to the sign-in page instead of getting stuck.
+      if (demoRole()) {
+        setDemoRole(null);
+        api.get('/bootstrap').then(setBoot, (e2) => setError(e2.message));
+      } else setError(e.message);
+    });
   }, []);
   useEffect(refresh, [refresh]);
   // If any request finds the session has ended, go back to the sign-in screen.
@@ -69,7 +76,16 @@ export function App() {
   const user = boot.user;
   const can = (...anyOf: Permission[]) => anyOf.some((p) => user.permissions.includes(p));
   const link = ({ isActive }: { isActive: boolean }) => 'nav' + (isActive ? ' active' : '');
-  const signOut = () => api.post('/auth/logout').then(() => { window.location.href = '/'; });
+  const signOut = () => {
+    if (demoRole()) {
+      setDemoRole(null); // the copy itself stays, so the next role carries on from the same work
+      window.location.href = '/';
+    } else api.post('/auth/logout').then(() => { window.location.href = '/'; });
+  };
+  const startOver = () => {
+    if (!window.confirm('Undo everything you changed in your copy of the demo and start again?')) return;
+    import('./demo').then((demo) => demo.startOver()).then(() => { window.location.href = '/'; }, () => showToast('The demo could not be rebuilt. Reload the page and try again.', true));
+  };
 
   return (
     <AppContext.Provider value={{ ...(boot as Boot), refresh, hints, setHints, toast: showToast }}>
@@ -100,10 +116,11 @@ export function App() {
           </div>
           <div className="who">
             <b>{user.name}</b>
-            <span>{user.role_label}{user.is_demo ? ', demo sign-in' : ''}</span>
+            <span>{user.role_label}{user.is_demo ? ', in your own copy of the demo' : ''}</span>
             <div>
               {!user.is_demo && <button onClick={() => setPassword(true)}>Change password</button>}
               <button onClick={signOut}>{user.is_demo ? 'Switch role' : 'Sign out'}</button>
+              {!!user.is_demo && <button onClick={startOver}>Start over</button>}
             </div>
           </div>
           <label className="toggle">
