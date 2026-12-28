@@ -1,0 +1,50 @@
+series,method,mae,rmse,mase,bias,tests
+DEC-250,Holt (damped trend),15.851,20.813,0.653,-0.908,11
+DEC-250,Exponential smoothing,16.031,21.055,0.66,-1.233,11
+DEC-250,ARIMA,16.213,21.058,0.668,-0.597,11
+DEC-250,Moving average (8 weeks),16.688,21.454,0.687,-0.489,11
+DEC-250,Holt-Winters,22.564,28.3,0.929,-4.306,11
+DEC-250,Seasonal naive,28.591,34.461,1.177,-5.227,11
+DEC-250,Naive,32.045,37.151,1.319,20.136,11
+ESP-1KG,Holt (damped trend),15.999,20.749,0.949,-0.974,11
+ESP-1KG,Exponential smoothing,16.059,20.763,0.953,-1.218,11
+ESP-1KG,Moving average (8 weeks),16.409,21.291,0.974,-1.307,11
+ESP-1KG,ARIMA,16.802,21.903,0.997,-1.32,11
+ESP-1KG,Holt-Winters,18.212,22.385,1.081,-1.702,11
+ESP-1KG,Seasonal naive,19.023,23.086,1.129,-5.386,11
+ESP-1KG,Naive,19.182,23.67,1.138,-6.091,11
+GIFT-TRIO,Holt (damped trend),3.799,5.555,0.714,-0.906,11
+GIFT-TRIO,Exponential smoothing,3.803,5.567,0.715,-0.93,11
+GIFT-TRIO,Holt-Winters,3.913,5.884,0.736,-0.093,11
+GIFT-TRIO,ARIMA,4.067,6.094,0.765,-0.457,11
+GIFT-TRIO,Naive,4.068,5.825,0.765,0.977,11
+GIFT-TRIO,Moving average (8 weeks),4.17,6.236,0.784,-1.33,11
+GIFT-TRIO,Seasonal naive,4.977,7.415,0.936,0.159,11
+HB-1KG,Holt (damped trend),16.342,20.999,0.883,-4.502,11
+HB-1KG,ARIMA,16.352,20.321,0.883,-2.294,11
+HB-1KG,Exponential smoothing,16.483,20.719,0.89,-3.719,11
+HB-1KG,Holt-Winters,17.166,21.871,0.927,-2.56,11
+HB-1KG,Moving average (8 weeks),17.261,21.051,0.932,-0.011,11
+HB-1KG,Seasonal naive,19.273,26.031,1.041,-6.636,11
+HB-1KG,Naive,24.75,30.419,1.337,-9.932,11
+HB-250,ARIMA,18.381,23.477,0.664,-0.549,11
+HB-250,Moving average (8 weeks),18.528,23.528,0.669,0.25,11
+HB-250,Exponential smoothing,19.026,23.983,0.687,-1.8,11
+HB-250,Holt (damped trend),19.155,24.25,0.692,-3.347,11
+HB-250,Holt-Winters,28.085,33.824,1.015,-8.639,11
+HB-250,Seasonal naive,28.091,34.634,1.015,-8.273,11
+HB-250,Naive,29.091,35.085,1.051,19.136,11
+SO-ETH-250,Moving average (8 weeks),17.085,22.205,0.821,-1.205,11
+SO-ETH-250,ARIMA,17.479,22.195,0.84,-3.153,11
+SO-ETH-250,Exponential smoothing,18.455,22.9,0.887,-4.145,11
+SO-ETH-250,Holt (damped trend),18.898,23.083,0.908,-5.31,11
+SO-ETH-250,Naive,21.591,28.509,1.038,8.227,11
+SO-ETH-250,Seasonal naive,24.25,31.455,1.166,-7.841,11
+SO-ETH-250,Holt-Winters,24.952,30.951,1.199,-7.318,11
+"ALL (net sales, £)",Holt-Winters,399.78,492.528,0.839,-64.948,11
+"ALL (net sales, £)",ARIMA,424.162,519.073,0.89,-41.076,11
+"ALL (net sales, £)",Exponential smoothing,424.454,519.99,0.891,-41.011,11
+"ALL (net sales, £)",Moving average (8 weeks),429.286,523.174,0.901,-66.325,11
+"ALL (net sales, £)",Holt (damped trend),429.867,521.898,0.902,-17.578,11
+"ALL (net sales, £)",Naive,473.364,569.307,0.994,9.118,11
+"ALL (net sales, £)",Seasonal naive,543.386,658.603,1.141,-356.123,11

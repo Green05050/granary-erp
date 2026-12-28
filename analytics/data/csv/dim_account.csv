@@ -1,0 +1,20 @@
+account_key,code,account_name,account_type,statement,normal_sign
+f8dfb1f2564146c3,1000,Bank current account,Assets,Balance sheet,1
+a9269f24e49f48fe,1100,Accounts receivable,Assets,Balance sheet,1
+d7f1aba5e3e844af,1200,Inventory: goods and materials,Assets,Balance sheet,1
+9d9bd1a00a2e4961,1210,Inventory: finished goods,Assets,Balance sheet,1
+16dbfb765d494f80,1300,Tax on purchases (reclaimable),Assets,Balance sheet,1
+801f96a75c5342f6,2000,Accounts payable,Liabilities,Balance sheet,-1
+21a2c848165f4d37,2100,Goods received not invoiced,Liabilities,Balance sheet,-1
+07a9a0f05ee54b84,2200,Tax on sales (payable),Liabilities,Balance sheet,-1
+4b27cf42135c451a,3000,Owner's capital,Equity,Balance sheet,-1
+ce0a433069134216,3100,Retained earnings,Equity,Balance sheet,-1
+15b7a8048e28458c,4000,Sales revenue,Income,Profit and loss,-1
+32eaae68a3fd4465,5000,Cost of goods sold,Cost of sales,Profit and loss,1
+a875d368633b43dd,5100,Stock adjustments and write-offs,Cost of sales,Profit and loss,1
+32796477b67d4992,6000,Rent,Overheads,Profit and loss,1
+0023e7baaba348d0,6100,Wages and salaries,Overheads,Profit and loss,1
+dfceae99835e4a3b,6200,Carriage and couriers,Overheads,Profit and loss,1
+174c4a19c3eb4311,6300,Utilities,Overheads,Profit and loss,1
+ef38af78203a448c,6400,Software and subscriptions,Overheads,Profit and loss,1
+afd3aa9420ca4078,6900,General expenses,Overheads,Profit and loss,1

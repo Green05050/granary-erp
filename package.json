@@ -11,7 +11,8 @@
     "deploy": "npm run build && wrangler d1 migrations apply granary --remote && wrangler deploy",
     "db:migrate": "wrangler d1 migrations apply granary --local",
     "test": "vitest run",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "analytics:export": "vite-node scripts/export-demo.ts"
   },
   "dependencies": {
     "@fontsource-variable/hanken-grotesk": "^5.1.0",

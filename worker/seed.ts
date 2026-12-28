@@ -56,7 +56,11 @@ export const USER_TABLES = ['sessions', 'users', 'sign_in_limits'];
 export const DEMO_COMPANY_NAME = 'Harbour Lane Coffee Roasters Ltd';
 
 /** Builds a fresh company. Returns a Ctx whose statements create everything. */
-export function buildCompany(company: Company, standardRate: number, today: string): Ctx {
+/**
+ * `days` is how much history the demo company gets. The app uses six months, which builds in a
+ * fraction of a second. The analytics export asks for three years, so there are whole seasons to study.
+ */
+export function buildCompany(company: Company, standardRate: number, today: string, days = 182): Ctx {
   const ctx = new Ctx({}, {}, new Map(), new Map());
   ctx.guard = false; // the tables are empty, so there is nothing to have gone stale
   ctx.today = today;
@@ -75,7 +79,7 @@ export function buildCompany(company: Company, standardRate: number, today: stri
     ctx.taxRates.set(t.id, t.rate);
   }
   ctx.insert('settings', { key: 'company', value: JSON.stringify(company) });
-  if (company.demo) buildDemo(ctx, accounts, std.id, zero.id, today);
+  if (company.demo) buildDemo(ctx, accounts, std.id, zero.id, today, days);
   return ctx;
 }
 
@@ -88,19 +92,22 @@ const trim = (n: number) => String(Math.round(n * 100) / 100);
 // and sells to cafes, shops, hotels and offices. A gift box is made from three finished bags,
 // so the recipes are two levels deep.
 
+/** The kind of customer, kept in the notes field so reports can group by it. */
+const TRADE = { cafe: 'Café and hospitality', shop: 'Retail', office: 'Office' };
+
 /** How a supplier behaves: quoted lead time, how early or late it tends to be, and how often it splits or botches a delivery. */
 type Behaviour = { lead: number; early: number; late: number; split: number; faulty: number };
 
-function buildDemo(ctx: Ctx, acct: Map<string, string>, std: string, zero: string, today: string) {
+function buildDemo(ctx: Ctx, acct: Map<string, string>, std: string, zero: string, today: string, DAYS: number) {
   const rand = mulberry32(20271);
   const between = (a: number, b: number) => a + Math.floor(rand() * (b - a + 1));
   const pick = <T,>(xs: T[]) => xs[Math.floor(rand() * xs.length)];
 
-  const partner = (kind: string, name: string, contact: string, city: string, terms: number): Row =>
+  const partner = (kind: string, name: string, contact: string, city: string, terms: number, notes = ''): Row =>
     ctx.insert('partners', {
-      id: uid(), kind, name, contact, city, terms_days: terms,
+      id: uid(), kind, name, contact, city, terms_days: terms, notes,
       email: `${contact.split(' ')[0].toLowerCase()}@${name.toLowerCase().replace(/[^a-z]+/g, '')}.example`,
-      phone: `01632 ${between(960000, 960999)}`, notes: '', archived: 0,
+      phone: `01632 ${between(960000, 960999)}`, archived: 0,
     });
 
   const behaviour = new Map<string, Behaviour>();
@@ -135,7 +142,7 @@ function buildDemo(ctx: Ctx, acct: Map<string, string>, std: string, zero: strin
     ['Meridian Architects', 'Daniel Osei', 'Cardiff', 30, 1, 33, 'office'],
   ];
   const customers = customerSpec.map(([name, contact, city, terms, size, late, type]) => ({
-    row: partner('customer', name, contact, city, terms), size, late, type,
+    row: partner('customer', name, contact, city, terms, TRADE[type]), size, late, type,
   }));
 
   /** Who sells each bought product and at what price. The first source is the usual one. */
@@ -209,8 +216,16 @@ function buildDemo(ctx: Ctx, acct: Map<string, string>, std: string, zero: strin
   const purchasable = [P.brazil, P.colombia, P.ethiopia, P.decaf, P.bag250, P.bag1kg, P.label, P.giftBox, P.filters, P.cups];
 
   // The budget: what the owner planned at the start of the period, set against what actually happens.
-  const DAYS = 182;
   const start = addDays(today, -DAYS);
+  const long = DAYS > 365; // a long history gets a yearly pattern: coffee sells in the cold months, gifts before Christmas
+  const dayOfYear = (d: number) => {
+    const date = new Date(addDays(start, d) + 'T00:00:00Z');
+    return (date.getTime() - Date.UTC(date.getUTCFullYear(), 0, 1)) / 86_400_000;
+  };
+  const season = (d: number) => (long ? 1 + 0.2 * Math.cos((2 * Math.PI * (dayOfYear(d) - 15)) / 365) : d > DAYS - 45 ? 1.3 : 1);
+  const giftSeason = (d: number) => (long ? (dayOfYear(d) > 305 && dayOfYear(d) < 357 ? 2.4 : 0.7) : d > DAYS - 45 ? 1.5 : 1);
+  /** Orders taken per working day. */
+  const salesRate = (d: number) => (1.15 + (0.75 * d) / DAYS) * season(d);
   const firstMonth = start.slice(0, 7);
   const monthAfter = (m: string, n: number) => {
     const d = new Date(m + '-01T00:00:00Z');
@@ -225,13 +240,15 @@ function buildDemo(ctx: Ctx, acct: Map<string, string>, std: string, zero: strin
   ];
   // Planned sales per day: nothing until the first coffee is roasted, then growing steadily.
   const firstSale = 24; // the first green coffee takes a fortnight or more to arrive and be roasted
-  const plannedSales = (d: number) => (d < firstSale ? 0 : 24000 + 101 * (d - firstSale));
+  const plannedSales = (d: number) =>
+    d < firstSale ? 0 : long ? (19000 + (15000 * (d - firstSale)) / DAYS) * season(d) : 24000 + 101 * (d - firstSale);
   const salesPlan = new Map<string, number>();
-  for (let d = 0; d < 310; d++) {
+  const budgetMonths = Math.ceil(DAYS / 30.4) + 4;
+  for (let d = 0; d < DAYS + 130; d++) {
     const month = addDays(start, d).slice(0, 7);
     salesPlan.set(month, (salesPlan.get(month) ?? 0) + plannedSales(d));
   }
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < budgetMonths; i++) {
     const month = monthAfter(firstMonth, i);
     const sales = Math.round((salesPlan.get(month) ?? 0) / 1000) * 1000;
     const plan: [string, number][] = [['4000', sales], ['5000', Math.round(sales * 0.33)]];
@@ -254,7 +271,8 @@ function buildDemo(ctx: Ctx, acct: Map<string, string>, std: string, zero: strin
   const manual = (d: number, memo: string, lines: any[]) =>
     postJournal(ctx, dateOf(d), memo, { ref_type: 'manual', ref_id: null, ref_number: null }, lines);
 
-  manual(0, "Owner's capital paid in", [{ account_id: bank, debit: 3500000 }, { account_id: ctx.roles.capital, credit: 3500000 }]);
+  const capital = long ? 6500000 : 3500000; // three years of trading need more to start with than six months
+  manual(0, "Owner's capital paid in", [{ account_id: bank, debit: capital }, { account_id: ctx.roles.capital, credit: capital }]);
 
   const purchase = (d: number, supplier: Row, items: { product_id: string; qty: number; unit_price: number }[]) => {
     const b = behaviour.get(supplier.id)!;
@@ -297,7 +315,9 @@ function buildDemo(ctx: Ctx, acct: Map<string, string>, std: string, zero: strin
   const reorder = (d: number) => {
     const bySupplier = new Map<string, { supplier: Row; items: { product_id: string; qty: number; unit_price: number }[] }>();
     for (const p of purchasable) {
-      if (p.on_hand + (onOrder.get(p.id) ?? 0) >= p.reorder_point) continue;
+      // Over a long history the buyer keeps more stock in the busy season and less in the quiet one.
+      const level = long ? Math.min(1.5, Math.max(0.6, salesRate(d) / 1.9)) : 1;
+      if (p.on_hand + (onOrder.get(p.id) ?? 0) >= p.reorder_point * level) continue;
       const options = sources.get(p.id)!;
       const source = options.length > 1 && rand() < 0.3 ? options[1] : options[0]; // now and then try the second source
       if (!bySupplier.has(source.supplier.id)) bySupplier.set(source.supplier.id, { supplier: source.supplier, items: [] });
@@ -354,7 +374,7 @@ function buildDemo(ctx: Ctx, acct: Map<string, string>, std: string, zero: strin
   const sell = (d: number) => {
     const customer = pick(customers.flatMap((c) => Array(c.size).fill(c)));
     const items: { product_id: string; qty: number }[] = [];
-    const busy = d > DAYS - 45 ? 1.5 : 1; // busier in the run-up to today
+    const busy = giftSeason(d); // gift boxes sell hardest in the run-up to today, or to Christmas in a long history
     if (customer.type === 'cafe') {
       items.push({ product_id: pick([P.house1kg, P.espresso1kg, P.espresso1kg]).id, qty: between(3, 7) * customer.size });
       if (rand() < 0.45) items.push({ product_id: P.house1kg.id, qty: between(2, 4) * customer.size });
@@ -401,7 +421,7 @@ function buildDemo(ctx: Ctx, acct: Map<string, string>, std: string, zero: strin
     if (d <= DAYS - 6) reorder(d); // stop buying near the end so there is something to reorder
     const wd = weekday(d);
     if (wd === 0 || wd === 6 || d < firstSale) continue;
-    const rate = (1.15 + (0.75 * d) / DAYS) * (d > DAYS - 45 ? 1.3 : 1);
+    const rate = salesRate(d);
     let n = Math.floor(rate) + (rand() < rate % 1 ? 1 : 0);
     while (n-- > 0) sell(d);
     if (d % 21 === 10) {

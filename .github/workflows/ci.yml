@@ -15,7 +15,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Unit tests for the posting engine and the forecast
+      - name: Unit tests for the posting engine, forecasting and production planning
         run: npm test
       - name: Type-check and build
         run: npm run build
@@ -25,3 +25,8 @@ jobs:
           npx wrangler dev --port 8787 > wrangler.log 2>&1 &
           for i in $(seq 1 40); do curl -sf http://localhost:8787/api/bootstrap > /dev/null && break; sleep 1; done
           npm run smoke
+      - name: Rebuild the analytics warehouse, reconcile it to the ledgers, and run every SQL answer
+        run: |
+          npm run analytics:export
+          python3 analytics/build_warehouse.py
+          python3 analytics/sql/run_solutions.py > /dev/null

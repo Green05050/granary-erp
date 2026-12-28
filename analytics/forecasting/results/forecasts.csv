@@ -1,0 +1,85 @@
+series,week_start,method,forecast,low,high
+DEC-250,2026-12-28,Holt (damped trend),42.8,21.9,63.6
+DEC-250,2027-01-04,Holt (damped trend),42.8,22.0,63.6
+DEC-250,2027-01-11,Holt (damped trend),42.8,22.0,63.6
+DEC-250,2027-01-18,Holt (damped trend),42.8,22.0,63.6
+DEC-250,2027-01-25,Holt (damped trend),42.8,22.0,63.7
+DEC-250,2027-02-01,Holt (damped trend),42.9,22.0,63.7
+DEC-250,2027-02-08,Holt (damped trend),42.9,22.1,63.7
+DEC-250,2027-02-15,Holt (damped trend),42.9,22.1,63.7
+DEC-250,2027-02-22,Holt (damped trend),42.9,22.1,63.7
+DEC-250,2027-03-01,Holt (damped trend),42.9,22.1,63.7
+DEC-250,2027-03-08,Holt (damped trend),43.0,22.1,63.8
+DEC-250,2027-03-15,Holt (damped trend),43.0,22.2,63.8
+ESP-1KG,2026-12-28,Holt (damped trend),35.7,14.9,56.4
+ESP-1KG,2027-01-04,Holt (damped trend),35.8,15.0,56.5
+ESP-1KG,2027-01-11,Holt (damped trend),35.8,15.1,56.6
+ESP-1KG,2027-01-18,Holt (damped trend),35.9,15.2,56.7
+ESP-1KG,2027-01-25,Holt (damped trend),36.0,15.3,56.8
+ESP-1KG,2027-02-01,Holt (damped trend),36.1,15.3,56.8
+ESP-1KG,2027-02-08,Holt (damped trend),36.2,15.4,56.9
+ESP-1KG,2027-02-15,Holt (damped trend),36.3,15.5,57.0
+ESP-1KG,2027-02-22,Holt (damped trend),36.3,15.6,57.1
+ESP-1KG,2027-03-01,Holt (damped trend),36.4,15.7,57.2
+ESP-1KG,2027-03-08,Holt (damped trend),36.5,15.7,57.2
+ESP-1KG,2027-03-15,Holt (damped trend),36.6,15.8,57.3
+GIFT-TRIO,2026-12-28,Holt (damped trend),13.7,8.2,19.3
+GIFT-TRIO,2027-01-04,Holt (damped trend),13.8,8.2,19.3
+GIFT-TRIO,2027-01-11,Holt (damped trend),13.8,8.2,19.4
+GIFT-TRIO,2027-01-18,Holt (damped trend),13.8,8.3,19.4
+GIFT-TRIO,2027-01-25,Holt (damped trend),13.9,8.3,19.4
+GIFT-TRIO,2027-02-01,Holt (damped trend),13.9,8.3,19.5
+GIFT-TRIO,2027-02-08,Holt (damped trend),13.9,8.4,19.5
+GIFT-TRIO,2027-02-15,Holt (damped trend),14.0,8.4,19.5
+GIFT-TRIO,2027-02-22,Holt (damped trend),14.0,8.4,19.5
+GIFT-TRIO,2027-03-01,Holt (damped trend),14.0,8.5,19.6
+GIFT-TRIO,2027-03-08,Holt (damped trend),14.0,8.5,19.6
+GIFT-TRIO,2027-03-15,Holt (damped trend),14.1,8.5,19.6
+HB-1KG,2026-12-28,Holt (damped trend),29.5,8.5,50.5
+HB-1KG,2027-01-04,Holt (damped trend),29.5,8.5,50.5
+HB-1KG,2027-01-11,Holt (damped trend),29.5,8.5,50.5
+HB-1KG,2027-01-18,Holt (damped trend),29.5,8.5,50.5
+HB-1KG,2027-01-25,Holt (damped trend),29.5,8.5,50.5
+HB-1KG,2027-02-01,Holt (damped trend),29.5,8.5,50.5
+HB-1KG,2027-02-08,Holt (damped trend),29.5,8.5,50.5
+HB-1KG,2027-02-15,Holt (damped trend),29.5,8.5,50.5
+HB-1KG,2027-02-22,Holt (damped trend),29.5,8.5,50.5
+HB-1KG,2027-03-01,Holt (damped trend),29.5,8.5,50.5
+HB-1KG,2027-03-08,Holt (damped trend),29.5,8.5,50.5
+HB-1KG,2027-03-15,Holt (damped trend),29.5,8.5,50.5
+HB-250,2026-12-28,ARIMA,58.3,34.9,81.8
+HB-250,2027-01-04,ARIMA,58.3,34.9,81.8
+HB-250,2027-01-11,ARIMA,58.3,34.9,81.8
+HB-250,2027-01-18,ARIMA,58.3,34.9,81.8
+HB-250,2027-01-25,ARIMA,58.3,34.9,81.8
+HB-250,2027-02-01,ARIMA,58.3,34.9,81.8
+HB-250,2027-02-08,ARIMA,58.3,34.9,81.8
+HB-250,2027-02-15,ARIMA,58.3,34.9,81.8
+HB-250,2027-02-22,ARIMA,58.3,34.9,81.8
+HB-250,2027-03-01,ARIMA,58.3,34.9,81.8
+HB-250,2027-03-08,ARIMA,58.3,34.9,81.8
+HB-250,2027-03-15,ARIMA,58.3,34.9,81.8
+SO-ETH-250,2026-12-28,Moving average (8 weeks),53.6,31.4,75.8
+SO-ETH-250,2027-01-04,Moving average (8 weeks),53.6,31.4,75.8
+SO-ETH-250,2027-01-11,Moving average (8 weeks),53.6,31.4,75.8
+SO-ETH-250,2027-01-18,Moving average (8 weeks),53.6,31.4,75.8
+SO-ETH-250,2027-01-25,Moving average (8 weeks),53.6,31.4,75.8
+SO-ETH-250,2027-02-01,Moving average (8 weeks),53.6,31.4,75.8
+SO-ETH-250,2027-02-08,Moving average (8 weeks),53.6,31.4,75.8
+SO-ETH-250,2027-02-15,Moving average (8 weeks),53.6,31.4,75.8
+SO-ETH-250,2027-02-22,Moving average (8 weeks),53.6,31.4,75.8
+SO-ETH-250,2027-03-01,Moving average (8 weeks),53.6,31.4,75.8
+SO-ETH-250,2027-03-08,Moving average (8 weeks),53.6,31.4,75.8
+SO-ETH-250,2027-03-15,Moving average (8 weeks),53.6,31.4,75.8
+"ALL (net sales, £)",2026-12-28,Holt-Winters,2432.9,1940.4,2925.4
+"ALL (net sales, £)",2027-01-04,Holt-Winters,2916.0,2423.5,3408.5
+"ALL (net sales, £)",2027-01-11,Holt-Winters,2773.5,2280.9,3266.0
+"ALL (net sales, £)",2027-01-18,Holt-Winters,2441.7,1949.2,2934.2
+"ALL (net sales, £)",2027-01-25,Holt-Winters,3096.5,2604.0,3589.1
+"ALL (net sales, £)",2027-02-01,Holt-Winters,2836.3,2343.8,3328.8
+"ALL (net sales, £)",2027-02-08,Holt-Winters,2711.5,2219.0,3204.1
+"ALL (net sales, £)",2027-02-15,Holt-Winters,3028.1,2535.6,3520.6
+"ALL (net sales, £)",2027-02-22,Holt-Winters,2415.5,1923.0,2908.1
+"ALL (net sales, £)",2027-03-01,Holt-Winters,2342.9,1850.3,2835.4
+"ALL (net sales, £)",2027-03-08,Holt-Winters,2522.3,2029.7,3014.8
+"ALL (net sales, £)",2027-03-15,Holt-Winters,2747.9,2255.3,3240.4

@@ -1,23 +1,29 @@
 # Granary ERP
 
 A small, complete ERP for a trading or light-manufacturing business: sales, purchasing, inventory,
-production and double-entry accounting in one system, with user roles, an audit trail, credit notes,
-demand forecasting and CSV import and export. It runs on Cloudflare Workers with a D1 (SQLite) database
-and a React front end.
+production and double-entry accounting in one system, with production planning, supplier scoring,
+budgets, a cash-flow forecast, user roles and an audit trail. It runs on Cloudflare Workers with a D1
+(SQLite) database and a React front end.
 
-It ships with a fictional demo company, Harbour Lane Provisions Ltd, a food and gift wholesaler with six
-months of trading history. The history is not hand-written data. It is produced by simulating the business
-day by day through the same posting engine the live app uses, so every number in it reconciles.
+It ships with a fictional demo company, Harbour Lane Coffee Roasters Ltd, which buys green coffee and
+packaging, roasts and packs its own blends, and sells to cafés, shops and offices. Its trading history is
+not hand-written data. It is produced by simulating the business day by day through the same posting
+engine the live app uses, so every number in it reconciles.
 
 It is also built to teach. Every document shows the journal entries and stock movements it posted, drawn
 as T-accounts, and there is a built-in guide with exercises under "How an ERP works".
+
+The [`analytics/`](analytics/) folder holds three projects that use the same data: a SQL reporting model
+with graded questions, a Power BI build guide, and a Python forecasting engine.
 
 ![A sales order showing its progress, its deliveries and invoices, and the ledger entries it posted as T-accounts](docs/screenshots/sales-order.png)
 
 | | |
 |---|---|
-| ![Dashboard](docs/screenshots/dashboard.png) | ![Demand forecast and suggested reorder points](docs/screenshots/forecast.png) |
-| ![Credit note with returned goods](docs/screenshots/credit-note.png) | ![Sign-in page with demo roles](docs/screenshots/sign-in.png) |
+| ![Dashboard](docs/screenshots/dashboard.png) | ![Production plan: what to make and buy, in order](docs/screenshots/production-plan.png) |
+| ![The week-by-week working behind the plan](docs/screenshots/production-plan-detail.png) | ![Demand forecast with four methods compared](docs/screenshots/forecast.png) |
+| ![Supplier scorecard](docs/screenshots/supplier-scorecard.png) | ![Budget against actual](docs/screenshots/budget.png) |
+| ![Cash-flow forecast](docs/screenshots/cash-flow.png) | ![Credit note with returned goods](docs/screenshots/credit-note.png) |
 
 ## What it does
 
@@ -25,17 +31,20 @@ as T-accounts, and there is a built-in guide with exercises under "How an ERP wo
 |---|---|
 | Sales | Quotes, sales orders, part deliveries, invoices, payments, credit notes, returns and refunds |
 | Purchasing | Purchase orders, part receipts, supplier bills with three-way match, payments, supplier credits |
+| Suppliers | Price and lead time per supplier per product, a scorecard from delivery records, a sourcing recommendation |
 | Inventory | Products and services, stock ledger, moving-average costing, stock adjustments, reorder planning |
-| Forecasting | Twelve weeks of demand per product, exponential smoothing, safety stock, suggested reorder points |
-| Production | Bills of materials, work orders, component availability, cost roll-up into finished goods |
-| Finance | Chart of accounts, automatic double-entry postings, manual journals, account ledgers, profit and loss, balance sheet, trial balance, aged receivables and payables |
+| Forecasting | Twelve weeks of demand per product, four methods compared, safety stock, suggested reorder points |
+| Production | Bills of materials several levels deep, work orders, component availability, cost roll-up |
+| Planning | A production plan (MRP): forecast demand exploded through the bills of materials into dated runs and purchases |
+| Finance | Chart of accounts, automatic double-entry postings, manual journals, profit and loss, balance sheet, trial balance, aged debts, a lock date for closed periods |
+| Financial planning | Monthly budgets, budget against actual with variances, a weekly cash-flow forecast, what-if scenarios |
 | People | Sign-in, seven roles with separate permissions, an activity log of who did what |
 | Data | CSV export of every list and report; CSV import of products, customers and suppliers with validation |
 | Setup | Company name, currency, tax name and rates, account roles, demo data or empty books |
 
 ## Run it on your computer
 
-You need Node.js 20 or later.
+You need Node.js 22 or later.
 
 ```bash
 npm install
@@ -50,15 +59,21 @@ API (`wrangler dev`, port 8787) and the front end (`vite`, port 5173) together.
 ## Tests
 
 ```bash
-npm test               # unit tests for the posting engine and the forecast; no database or server needed
-npm run smoke          # end-to-end test against http://localhost:8787
+npm test               # 20 unit tests for the posting engine, forecasting, production planning and controls
+npm run smoke          # 114 end-to-end checks against http://localhost:8787
 ```
+
+The unit tests need no database or server, because the business rules are plain functions.
 
 The end-to-end test needs a system that has not been set up yet. Locally, delete the `.wrangler` folder,
 run `npm run db:migrate`, start `npx wrangler dev --port 8787`, then run it. It creates the demo company,
-signs in as several roles, walks every flow, and after each one checks that the trial balance balances,
-that stock value equals the inventory accounts, and that customer and supplier balances equal the
-receivable and payable accounts. GitHub Actions runs all of this on every push.
+signs in as several roles, and walks every flow. After each one it checks that the trial balance
+balances, that stock value equals the inventory accounts, and that customer and supplier balances equal
+the receivable and payable accounts. It also sends requests at the same moment to prove nothing is saved
+twice, checks what each role is refused, and checks the security headers.
+
+GitHub Actions runs both on every push, then rebuilds the analytics warehouse, reconciles it to the
+ledgers and runs every SQL answer.
 
 ## Deploy to Cloudflare
 
@@ -81,7 +96,7 @@ Open the site and complete the first-run screen. Whoever does that becomes the o
 
 Sales, purchasing, production and finance never change stock or money directly. Each hands a document to
 the posting engine, which checks the business rules and writes to the two ledgers in one transaction.
-Reports and the forecast are recalculated from the ledgers every time they are opened.
+Reports, forecasts and plans are recalculated from the ledgers every time they are opened.
 
 ```mermaid
 flowchart TD
@@ -92,8 +107,8 @@ flowchart TD
   E[Posting engine<br/>checks the rules, writes stock and money in one transaction]
   E --> SL[(Stock ledger<br/>every movement of goods, with its value)]
   E --> GL[(General ledger<br/>every debit and credit, always in balance)]
-  SL --> SV[Stock on hand, reorder list, forecast]
-  GL --> RV[Profit and loss, balance sheet, debts]
+  SL --> SV[Stock on hand, forecast, production plan, supplier scores]
+  GL --> RV[Profit and loss, balance sheet, budget variances, cash flow]
 ```
 
 | Layer | Technology |
@@ -101,16 +116,19 @@ flowchart TD
 | Screens | React 18, TypeScript, Vite |
 | API | Hono on Cloudflare Workers |
 | Business rules | Plain TypeScript functions with no database access |
-| Database | Cloudflare D1 (SQLite), 21 tables, versioned migrations |
+| Database | Cloudflare D1 (SQLite), 25 tables, versioned migrations |
 | Tests | Vitest, an end-to-end Node script, GitHub Actions |
+| Analytics | SQL (SQLite), Python (pandas, statsmodels), Power BI |
 
 ```
 migrations/                Database schema, one file per version
 worker/
-  core/ctx.ts              Unit of work: collects changes, emits one atomic batch of SQL
+  core/ctx.ts              Unit of work: collects changes, emits one atomic batch of SQL with a staleness check
   core/engine.ts           The business rules: what each document posts to stock and to the ledger
-  core/forecast.ts         Demand forecast and reorder-point maths
-  auth.ts                  Password hashing, sessions, roles and permissions
+  core/forecast.ts         Four forecasting methods, how they are scored, and reorder-point maths
+  core/mrp.ts              Production planning: time-phased, multi-level MRP
+  queries.ts               Demand history, supplier scorecard and sourcing recommendation
+  auth.ts                  Password hashing, sessions, roles, permissions and sign-in limits
   seed.ts                  Chart of accounts and the demo company simulation
   index.ts                 App entry: sign-in check, CSRF check, audit trail, nightly demo rebuild
   routes/                  HTTP API (Hono), one file per area
@@ -120,6 +138,8 @@ src/
   pages/                   One file per area of the app
 tests/engine.test.ts       Unit tests
 scripts/smoke.mjs          End-to-end test
+scripts/export-demo.ts     Writes the demo company to a SQLite file for the analytics projects
+analytics/                 SQL reporting model and questions, Power BI guide, Python forecasting engine
 ```
 
 ### Design decisions
@@ -152,15 +172,36 @@ valuation exactly; the tests check this.
 (`bank`, `ar`, `inventory`, …), and roles can be reassigned in the chart of accounts. That is how the same
 code can serve businesses with different charts.
 
-**Segregation of duties.** Every signed-in user can read everything; a role decides what they can change.
-Sales takes the order, the warehouse ships it, accounts invoices it and records the payment. The server
-enforces this on every request and the interface hides what a role cannot do. Each change is written to an
-activity log with the user's name and role.
+**Segregation of duties.** A role decides what a user can change. Sales takes the order, the warehouse
+ships it, accounts invoices it and records the payment. Every role can see orders, stock and documents, but
+only the owner, the manager, accounts and the read-only role can open the ledger, the financial reports,
+the budget and the cash-flow forecast. The server enforces this on every request and the interface hides
+what a role cannot do. Each change is written to an activity log with the user's name and role.
+
+**Two people saving at once.** Every save bumps a version number stored in the database. An operation
+reads that number when it starts, and its first SQL statement fails a `CHECK` constraint if the number has
+moved, which cancels the whole batch. The loser is told to retry and the screen does so once by itself.
+This is optimistic locking: no locks are held, and nothing is ever saved on top of data it did not see.
+
+**Closed periods stay closed.** The owner can set a lock date. Nothing can be posted on or before it,
+whether a delivery, an invoice, a payment or a journal. Dates before 2000 or more than a year ahead are
+refused as typing mistakes.
 
 **Reorder points come from demand.** For each product the system takes twelve weeks of demand (deliveries
-plus use in production, less returns), fits simple exponential smoothing by choosing the weight that would
-have predicted the past best, and uses the forecast error to size safety stock:
+plus use in production, less returns) and tries four methods on it: same as last week, a four-week
+average, exponential smoothing, and Holt's method with a trend. Each is scored by forecasting every past
+week from the weeks before it. The method with the smallest error is used, and a more complicated method
+must win by a clear margin. The error then sizes safety stock:
 `reorder point = forecast × lead time + z × error × √lead time`, where z comes from the chosen service level.
+
+**The production plan is MRP.** `mrp.ts` starts from forecast customer demand and works week by week,
+parents before components. When stock would fall below safety stock it plans a batch, passes the need for
+materials down the bill of materials to the week production starts, and orders bought items a lead time
+ahead. It is a pure function, tested without a database, including a three-level recipe.
+
+**Supplier scores come from documents.** On-time delivery compares each purchase order's promised date
+with its last receipt; quality is the value of supplier credits against bills. Nobody rates a supplier by
+hand. The sourcing recommendation is the cheapest supplier scoring 70 or more.
 
 **Rates and prices are copied onto documents.** An order line stores the price and tax rate it was written
 with. Changing a product's price later does not alter history.
@@ -199,40 +240,58 @@ with. Changing a product's price later does not alter history.
 - Passwords are hashed with PBKDF2-SHA256 (100,000 iterations, the most Workers allows) and a random salt.
 - A session is a random 256-bit token in an `HttpOnly`, `SameSite=Lax`, `Secure` cookie. The database stores
   only its SHA-256 hash, and sessions expire after seven days.
-- Five wrong passwords in a row lock an account for ten minutes.
+- Five wrong passwords block that visitor for that account for ten minutes. The block is per visitor, so
+  someone guessing passwords cannot lock the real owner out. Each visitor is also limited to 40 sign-ins
+  in ten minutes.
 - Requests that change data are refused if they come from another site's origin.
+- Pages are sent with a content security policy that allows scripts, styles and fonts from this site only,
+  and may not be shown inside a frame. API replies are never cached.
+- Text fields have length limits, and CSV exports put an apostrophe in front of any typed text that a
+  spreadsheet would read as a formula.
 - The demo roles have no password; they exist only while the company is the demo and cannot reach users,
   settings or the erase function.
+
+## Analytics projects
+
+[`analytics/`](analytics/) uses three years of the same demo company. Each project has its own README.
+
+| Project | What is in it |
+|---|---|
+| [SQL](analytics/sql/) | A star schema built from the ERP's tables in plain SQL, reconciled to the ledgers, and 26 graded questions from `SELECT` to window functions with checked answers |
+| [Power BI](analytics/powerbi/) | A build guide for a three-page report: the model, about 40 DAX measures, page layouts, and reference figures to check against. There is no `.pbix`; Power BI Desktop is needed to build one |
+| [Forecasting](analytics/forecasting/) | Seven methods, from naive to Holt-Winters and ARIMA, tested by rolling-origin validation, with the scores, charts and a plain account of where the results mislead |
 
 ## How this was built
 
 Scope, modules and feature priorities were set by Orhun Ozyurek. The code was written with Claude,
-Anthropic's AI model, and then audited; the audit's findings are listed under Known limits.
+Anthropic's AI model. It was then audited as a senior ERP architect would review it, and the weaknesses
+that audit found were fixed; what remains is listed below.
+
+All data is synthetic. The demo company, its figures and its seasonality are generated by code and do not
+describe any real business.
 
 ## Known limits
 
 This is a learning and portfolio project, not accounting software to run a real company on.
 
-Found by audit and not yet fixed:
+Still open:
 
-- A save is split into groups of 60 database statements, so a document with more than about 25 lines is not
-  saved all-or-nothing
-- No security headers (content security policy, frame protection) are sent
-- No limit on sign-in attempts per visitor, and the account lockout can be used to lock out its real owner
-- Simultaneous actions on the same record are stopped only by unique journal numbers, with an unhelpful message
-- Any date is accepted; there are no accounting periods to close
-- Lists stop at 300 to 500 rows with no paging
-- Text fields have no length limit, and CSV exports do not neutralise cells that begin with a formula character
-- The screens have no automated tests and share no type definitions with the API
+- The screens have no automated tests, and the web app does not share type definitions with the API
+- It has been tested on a local Worker and database, not yet under load on Cloudflare's network
+- The optimistic lock is one version number for the whole company, so any two saves at the same moment
+  clash, even unrelated ones. That is fine for a small team and would not suit a busy one
+- The production plan assumes unlimited capacity: it does not know how many batches the roaster can do in a day
+- The cash-flow forecast leaves out tax payments and assumes customers pay on their due date
+- The Power BI measures were written against the model but not run in Power BI Desktop
 
 Missing on purpose:
 
-- Password reset by email, two-factor sign-in, and per-record permissions (every role can read everything)
+- Password reset by email, two-factor sign-in, and permissions on individual records
 - Multiple warehouses, batches, serial numbers, expiry dates
 - Multiple currencies; currencies without two decimal places
-- Tax returns, period closing and year-end
+- Tax returns and year-end closing entries
 - Labour and overhead in production cost; price variances between order and bill
-- Seasonality and trend in the forecast; it is a single smoothed level
+- Seasonality in the in-app forecast, which has only twelve weeks to work with (the Python engine tests seasonal methods on three years)
 - A return does not reopen the order it came from
 - Document numbers can have gaps if a save fails
 

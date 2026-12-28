@@ -1,0 +1,19 @@
+product_key,sku,product_name,category,unit,product_type,list_price,purchase_price,lead_time_days,reorder_point,reorder_qty,main_supplier
+3c1802c7f16c48e3,GRN-BRA,"Green coffee, Brazil Santos",Green coffee,kg,Bought,0.0,4.2,9,130.0,300.0,Cordillera Green Coffee Importers
+03bbdb7de3c34c48,GRN-COL,"Green coffee, Colombia Supremo",Green coffee,kg,Bought,0.0,5.6,9,90.0,200.0,Cordillera Green Coffee Importers
+d636802d24714772,GRN-ETH,"Green coffee, Ethiopia Sidamo",Green coffee,kg,Bought,0.0,6.4,12,50.0,100.0,Rift Valley Coffee Traders
+ad6044966a614199,GRN-DEC,"Green coffee, decaf Colombia",Green coffee,kg,Bought,0.0,6.9,9,25.0,60.0,Cordillera Green Coffee Importers
+1cbf9c5ecd3742b1,BAG-250,Valve bag 250g,Packaging,each,Bought,0.0,0.14,6,220.0,600.0,Brightfold Packaging
+9e1226c82a044dc7,BAG-1KG,Valve bag 1kg,Packaging,each,Bought,0.0,0.26,6,200.0,600.0,Brightfold Packaging
+98516a9bf42b4021,LBL-STD,Printed label,Packaging,each,Bought,0.0,0.03,6,400.0,1500.0,Brightfold Packaging
+031c470434944098,BOX-GIFT,Gift box for three bags,Packaging,each,Bought,0.0,1.2,6,30.0,100.0,Brightfold Packaging
+9d45bfe66a894308,FLT-100,"Paper filters, pack of 100",Brewing supplies,pack,Bought,3.9,2.1,5,30.0,100.0,Kettle & Cup Supplies
+1448aa76d7b545c5,CUP-50,"Takeaway cups, sleeve of 50",Brewing supplies,sleeve,Bought,4.2,2.4,5,30.0,100.0,Kettle & Cup Supplies
+42c016a6d5c341f4,HB-1KG,House Blend 1kg,Roasted coffee,bag,Made,17.5,0.0,2,40.0,60.0,
+905173d1ff824455,ESP-1KG,Espresso Blend 1kg,Roasted coffee,bag,Made,18.9,0.0,2,40.0,60.0,
+f32d89f76cb142a9,HB-250,House Blend 250g,Roasted coffee,bag,Made,5.2,0.0,2,50.0,96.0,
+6c825f8367a44034,SO-ETH-250,Ethiopia Sidamo single origin 250g,Roasted coffee,bag,Made,6.9,0.0,2,36.0,60.0,
+4c2dcceb9897480e,DEC-250,Decaf Colombia 250g,Roasted coffee,bag,Made,6.4,0.0,2,30.0,48.0,
+622ca7b21c334402,GIFT-TRIO,"Coffee gift box, three 250g bags",Gifts,each,Made,24.0,0.0,2,10.0,20.0,
+3f0c3b74aa6b480c,SVC-DELIVERY,Delivery charge,Services,each,Service,6.0,0.0,2,0.0,0.0,
+13a8403c176c4b29,SVC-COURIER,Courier collection,Services,each,Service,0.0,45.0,1,0.0,0.0,Swiftline Couriers

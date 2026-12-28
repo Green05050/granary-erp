@@ -1,0 +1,69 @@
+// DAX measures for the Harbour Lane Coffee Roasters report.
+// Create each one with Modeling > New measure. The folder names are suggestions for Display folder.
+// These were written against the model in README.md but have not been run in Power BI Desktop:
+// check each against the reference figures in README.md before trusting a visual.
+
+// ---------- Sales ----------
+Net Sales = SUM ( fact_sales[net_amount] )
+Cost of Sales = SUM ( fact_sales[cost_amount] )
+Gross Profit = [Net Sales] - [Cost of Sales]
+Gross Margin % = DIVIDE ( [Gross Profit], [Net Sales] )
+Units Sold = SUM ( fact_sales[quantity] )
+Invoices = CALCULATE ( DISTINCTCOUNT ( fact_sales[invoice_number] ), fact_sales[is_credit_note] = 0 )
+Average Invoice Value = DIVIDE ( [Net Sales], [Invoices] )
+Returns Value = - CALCULATE ( SUM ( fact_sales[net_amount] ), fact_sales[is_credit_note] = 1 )
+Return Rate % = DIVIDE ( [Returns Value], CALCULATE ( SUM ( fact_sales[net_amount] ), fact_sales[is_credit_note] = 0 ) )
+
+// ---------- Time intelligence (needs dim_date marked as the date table) ----------
+Net Sales LY = CALCULATE ( [Net Sales], SAMEPERIODLASTYEAR ( dim_date[date] ) )
+Sales Growth % = DIVIDE ( [Net Sales] - [Net Sales LY], [Net Sales LY] )
+Net Sales YTD = TOTALYTD ( [Net Sales], dim_date[date] )
+Net Sales 3M Average =
+    DIVIDE ( CALCULATE ( [Net Sales], DATESINPERIOD ( dim_date[date], MAX ( dim_date[date] ), -3, MONTH ) ), 3 )
+
+// ---------- Finance (from the general ledger) ----------
+GL Amount = SUM ( fact_gl[amount] )
+Income = - CALCULATE ( [GL Amount], dim_account[account_type] = "Income" )
+Cost of Sales (Ledger) = CALCULATE ( [GL Amount], dim_account[account_type] = "Cost of sales" )
+Overheads = CALCULATE ( [GL Amount], dim_account[account_type] = "Overheads" )
+Net Profit = [Income] - [Cost of Sales (Ledger)] - [Overheads]
+Net Margin % = DIVIDE ( [Net Profit], [Income] )
+
+// A balance is everything up to the last date in view, not just the dates in view.
+Balance To Date =
+    CALCULATE ( [GL Amount], FILTER ( ALL ( dim_date ), dim_date[date] <= MAX ( dim_date[date] ) ) )
+Bank Balance = CALCULATE ( [Balance To Date], dim_account[code] = "1000" )
+Owed By Customers = CALCULATE ( [Balance To Date], dim_account[code] = "1100" )
+Owed To Suppliers = - CALCULATE ( [Balance To Date], dim_account[code] = "2000" )
+
+// ---------- Budget ----------
+Budget = SUM ( fact_budget[budget_amount] )
+Budget Sales = CALCULATE ( [Budget], dim_account[account_type] = "Income" )
+Budget Overheads = CALCULATE ( [Budget], dim_account[account_type] = "Overheads" )
+Sales Variance = [Income] - [Budget Sales]
+Sales Variance % = DIVIDE ( [Sales Variance], [Budget Sales] )
+Overheads Variance = [Overheads] - [Budget Overheads]
+
+// ---------- Stock ----------
+Stock Quantity =
+    CALCULATE ( SUM ( fact_stock_moves[quantity] ), FILTER ( ALL ( dim_date ), dim_date[date] <= MAX ( dim_date[date] ) ) )
+Stock Value =
+    CALCULATE ( SUM ( fact_stock_moves[value] ), FILTER ( ALL ( dim_date ), dim_date[date] <= MAX ( dim_date[date] ) ) )
+Days Of Stock =
+    VAR DaysInView = COUNTROWS ( dim_date )
+    RETURN DIVIDE ( [Stock Value], DIVIDE ( [Cost of Sales], DaysInView ) )
+
+// ---------- Suppliers ----------
+Purchase Orders = COUNTROWS ( fact_purchase_orders )
+On Time % = AVERAGE ( fact_purchase_orders[on_time] )
+In One Delivery % = AVERAGE ( fact_purchase_orders[in_one_delivery] )
+Average Days Late = AVERAGE ( fact_purchase_orders[days_late] )
+Purchase Spend = SUM ( fact_purchases[net_amount] )
+Supplier Return Rate % =
+    DIVIDE (
+        - CALCULATE ( SUM ( fact_purchases[net_amount] ), fact_purchases[is_credit_note] = 1 ),
+        CALCULATE ( SUM ( fact_purchases[net_amount] ), fact_purchases[is_credit_note] = 0 )
+    )
+// The same weighting as the scorecard inside Granary: on time 50, one delivery 20, quality 30.
+Supplier Score =
+    100 * ( 0.5 * [On Time %] + 0.2 * [In One Delivery %] + 0.3 * MAX ( 0, 1 - 10 * [Supplier Return Rate %] ) )

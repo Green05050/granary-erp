@@ -3,3 +3,7 @@ dist
 .wrangler
 .dev.vars
 *.log
+
+# The ERP export is rebuilt by `npm run analytics:export`; the warehouse built from it is committed.
+analytics/data/granary.sqlite
+__pycache__
