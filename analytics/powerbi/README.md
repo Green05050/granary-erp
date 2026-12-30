@@ -1,47 +1,76 @@
-# Power BI report: build guide
+# Power BI report
 
 **The business problem.** The managers of Harbour Lane Coffee Roasters want to explore the figures
 themselves: click a year, a product or a customer type and see every chart follow, without asking
 someone to write a query each time.
 
-**The solution.** A three-page interactive report on the reporting model: sales, finance and
-operations. This folder holds the design: the data model, the measures, the page layouts and
-reference figures to check the finished report against.
+**The solution.** A three-page interactive report on the reporting model: sales, finance and operations.
 
 ```mermaid
 flowchart LR
-  C[analytics/data/csv<br/>12 files] -->|Get data| M[Star schema model<br/>16 relationships]
-  M --> D[39 DAX measures]
+  C[analytics/data/csv<br/>12 files] -->|Web.Contents| M[Star schema model<br/>16 relationships]
+  M --> D[40 DAX measures]
   D --> P1[Sales overview]
   D --> P2[Finance]
   D --> P3[Operations]
   S[Slicers: year, category, segment] --> P1 & P2 & P3
 ```
 
-This folder holds everything needed to build a three-page Power BI report on the warehouse:
-the data model, the measures in [`measures.dax`](measures.dax), the page layouts, and reference
-figures to check your report against.
+**Status.** The report is complete as a project of text files. A script has checked every file against
+Microsoft's published schemas and every table, column and measure against the data. It has **not yet been
+opened in Power BI Desktop**, which only runs on Windows, so the measures have not been run by Power BI itself.
 
-There is no `.pbix` file here. Power BI Desktop only runs on Windows and the file has to be built
-by hand in it, so this is a guide to follow, not a finished report. Building it yourself is also the
-part worth being able to talk about.
+The three pictures below are drawn by [`preview.py`](preview.py), which reads the layout from the report's
+own files and works the figures out separately in Python. They show the design; they are not screenshots of Power BI.
 
-## 1. Load the data
+![Sales overview: cards, sales against last year, customer types, products and customers](preview/sales.png)
+![Finance: cards, sales against budget, bank balance, overheads](preview/finance.png)
+![Operations: cards, supplier scores, units produced, stock value, days of stock](preview/operations.png)
 
-1. Open Power BI Desktop and choose **Get data > Text/CSV**.
-2. Load all twelve files from `analytics/data/csv/`. For each, choose **Transform data** the first time and check the types:
-   - every `_key` column except `date_key`: **Text**
-   - `date_key`: **Whole number**
-   - `dim_date[date]` and `dim_date[week_start]`: **Date**
-   - amounts, quantities and prices: **Decimal number**
-   - `is_credit_note`, `on_time`, `in_one_delivery`: **Whole number**
-3. Close and apply.
+## Open it
 
-## 2. Build the model
+You need a Windows computer with [Power BI Desktop](https://www.microsoft.com/en-us/power-platform/products/power-bi/desktop) (free).
 
-In Model view, create these relationships. Every one is many-to-one from the fact table to the
-dimension, with single-direction filtering. That shape is a star schema: facts in the middle,
-dimensions around them.
+1. Download this repository (green **Code** button, then **Download ZIP**) and unzip it.
+2. Open `analytics/powerbi/report/HarbourLane.pbip`. If Power BI says it cannot open this kind of file, update it, or turn on
+   **File > Options and settings > Options > Preview features > Power BI Project (.pbip) save option** and restart.
+3. The charts are empty at first, because the files hold the design and not the data. Click **Refresh** (or **Refresh now**).
+4. If it asks how to connect to `raw.githubusercontent.com`, choose **Anonymous** and **Connect**. If it asks about privacy levels, choose **Public**.
+5. Check the cards against the figures below.
+6. **File > Save as** and pick `.pbix` to get a single file you can keep and send.
+
+The data comes from the CSV files in this repository. To use another copy, change the `DataFolder` parameter under **Transform data > Edit parameters**.
+
+## Figures to check against
+
+With the year set to **2026**:
+
+| Measure | 2026 |
+|---|---|
+| Net Sales | £118,700.80 |
+| Cost of Sales | £36,769.02 |
+| Gross Margin % | 69.0% |
+| Units Sold | 12,004 |
+| Invoices | 476 |
+| Returns Value | £1,330.60 |
+| Net Sales LY | £98,291.50 |
+| Income | £118,700.80 |
+| Overheads | £70,304.00 |
+| Net Profit | £11,627.79 |
+| Budget Sales | £113,650.00 |
+| Bank Balance | £43,942.19 |
+| Owed By Customers | £15,148.48 |
+
+With no year selected, **Purchase Orders** is 185 and **On Time %** is 67.0%.
+
+If a figure is wrong, the usual causes are a table that did not refresh or a relationship that was changed.
+The same figures come out of the SQL answers in [`../sql/02_solutions.sql`](../sql/02_solutions.sql)
+(questions 4, 5, 15, 22 and 26).
+
+## The model
+
+Every relationship is many-to-one from a fact table to a dimension, filtering one way. That shape is a star
+schema: facts in the middle, dimensions around them.
 
 | From (many) | To (one) |
 |---|---|
@@ -62,66 +91,23 @@ dimensions around them.
 | `fact_production[date_key]` | `dim_date[date_key]` |
 | `fact_production[product_key]` | `dim_product[product_key]` |
 
-Then:
+`dim_date` is marked as the date table, which the year-on-year measures need. Month names are sorted by month
+number. Columns that only join tables together are hidden, and Power BI's automatic sums are turned off, so
+every number on a page comes from a named measure.
 
-- Select `dim_date` and choose **Mark as date table**, using the `date` column. The time-intelligence measures need this.
-- Sort `dim_date[month_name]` by `dim_date[month]`, and `dim_date[day_name]` by `dim_date[day_of_week]`, so months and days appear in calendar order.
-- Hide the `_key` columns on the fact tables. Report users should slice by dimension columns only.
+## What is in this folder
 
-## 3. Add the measures
-
-Create each measure in [`measures.dax`](measures.dax). Format money measures as currency (£),
-percentages as percentages with one decimal place.
-
-## 4. Check before you build
-
-With a card visual and a slicer on `dim_date[year]` set to **2026**, the measures should show:
-
-| Measure | 2026 |
+| File | What it is |
 |---|---|
-| Net Sales | £118,700.80 |
-| Cost of Sales | £36,769.02 |
-| Gross Margin % | 69.0% |
-| Units Sold | 12,004 |
-| Invoices | 476 |
-| Returns Value | £1,330.60 |
-| Net Sales LY | £98,291.50 |
-| Income | £118,700.80 |
-| Overheads | £70,304.00 |
-| Net Profit | £11,627.79 |
-| Budget Sales | £113,650.00 |
-| Bank Balance | £43,942.19 |
-| Owed By Customers | £15,148.48 |
+| `report/HarbourLane.pbip` | The file to open |
+| `report/HarbourLane.SemanticModel/` | The data model: tables, types, relationships, measures |
+| `report/HarbourLane.Report/` | The pages, one small file per chart |
+| [`measures.dax`](measures.dax) | The 40 measures on their own, easier to read |
+| `build_report.py` | Writes everything in `report/`. Running it again replaces changes made in Power BI Desktop |
+| `check_report.py` | Checks names, types, joins and layout; with `--schemas`, also Microsoft's schemas |
+| `preview.py` | Draws the pictures above |
 
-With no year selected, **Purchase Orders** is 185 and **On Time %** is 67.0%.
-
-If a figure is wrong, the usual causes are a column loaded as text, a missing relationship, or
-`dim_date` not marked as the date table. The same figures come out of the SQL answers in
-[`../sql/02_solutions.sql`](../sql/02_solutions.sql) (questions 4, 5, 15, 22 and 26), which is how they were produced.
-
-## 5. Lay out three pages
-
-**Sales overview.** Who buys what, and is it growing?
-- Cards: Net Sales, Gross Margin %, Sales Growth %, Average Invoice Value.
-- Line chart: Net Sales and Net Sales LY by `dim_date[year_month]`.
-- Bar chart: Net Sales by `dim_product[product_name]`, sorted.
-- Bar chart: Net Sales by `dim_customer[segment]`.
-- Table: customer, Net Sales, Gross Margin %, Return Rate %.
-- Slicers: year, product category, segment.
-
-**Finance.** Is the business making money, and is it on plan?
-- Cards: Income, Net Profit, Net Margin %, Bank Balance.
-- Clustered column: Income and Budget Sales by month.
-- Matrix: `dim_account[account_type]` and `account_name` on rows, year on columns, GL Amount as the value, filtered to `statement = "Profit and loss"`.
-- Line chart: Bank Balance by month.
-
-**Operations.** Is stock under control, and are suppliers reliable?
-- Table: supplier, Purchase Orders, On Time %, In One Delivery %, Average Days Late, Supplier Score, with conditional formatting on the score.
-- Line chart: Stock Value by month, with `dim_product[product_type]` as the legend.
-- Bar chart: Days Of Stock by product.
-- Column chart: `fact_production[quantity]` by month and product.
-
-## 6. Things worth explaining in an interview
+## Things worth explaining in an interview
 
 - **Why a star schema?** One fact table per business process and shared dimensions mean a slicer on year or product filters every visual the same way, and measures stay simple sums.
 - **Why are credit notes negative rows, not a separate table?** So that net sales is one `SUM`, and nobody can forget to subtract returns.

@@ -231,7 +231,7 @@ export function OrderDetail() {
   return (
     <Page
       title={<>{o.number} <span style={{ fontSize: 15, verticalAlign: 'middle', marginLeft: 6 }}><Status value={orderStatus(o)} /></span></>}
-      sub={<><Link to={`/partners/${o.partner_id}`}>{o.partner_name}</Link>{o.due_date && <>, {kind === 'sale' ? 'wanted by' : 'expected'} {date(o.due_date)}</>}{o.notes && <>. {o.notes}</>}</>}
+      sub={<><Link to={`/partners/${o.partner_id}`}>{o.partner_name}</Link>{o.due_date && <>, {kind === 'sale' ? 'wanted by' : 'expected'} {date(o.due_date)}</>}{o.notes && <>. {o.notes}</>}{data.deal && <>. From deal <Link to={`/crm/deals/${data.deal.id}`}>{data.deal.number}</Link></>}</>}
       back={[w.list, w.title]}
       actions={<>
         {o.status === 'draft' && desk && <Link className="btn" to={`/orders/${id}/edit`}>Edit</Link>}

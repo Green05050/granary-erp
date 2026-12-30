@@ -88,6 +88,7 @@ export async function dashboard(db: D1Database) {
              FROM invoices WHERE status='open')`, now, now),
     q(`SELECT COALESCE(SUM(stock_value),0) value FROM products`),
     q(`SELECT
+         (SELECT COUNT(*) FROM deals WHERE stage NOT IN ('won','lost') AND next_date <= ?) follow_ups,
          (SELECT COUNT(*) FROM orders WHERE kind='sale' AND status='draft') quotes,
          (SELECT COUNT(*) FROM orders o WHERE kind='sale' AND status='confirmed' AND EXISTS (
             SELECT 1 FROM order_lines l JOIN products p ON p.id=l.product_id WHERE l.order_id=o.id AND p.kind='stock' AND l.qty_moved < l.qty)) to_deliver,
@@ -99,7 +100,7 @@ export async function dashboard(db: D1Database) {
          (SELECT COUNT(*) FROM invoices WHERE kind='bill' AND is_credit=0 AND status='open') bills_to_pay,
          (SELECT COUNT(*) FROM invoices WHERE kind='invoice' AND is_credit=0 AND status='open' AND due_date < ?) invoices_overdue,
          (SELECT COUNT(*) FROM invoices WHERE kind='invoice' AND is_credit=1 AND status='open') refunds_due,
-         (SELECT COUNT(*) FROM work_orders WHERE status='planned') work_orders`, now),
+         (SELECT COUNT(*) FROM work_orders WHERE status='planned') work_orders`, now, now),
     q(`SELECT p.id, p.name, SUM(CASE WHEN i.is_credit = 1 THEN -il.amount ELSE il.amount END) revenue,
               SUM(CASE WHEN i.is_credit = 1 THEN -il.qty ELSE il.qty END) qty
        FROM invoice_lines il JOIN invoices i ON i.id = il.invoice_id JOIN products p ON p.id = il.product_id

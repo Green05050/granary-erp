@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Empty, ExportButton, Field, Loading, Modal, Page, Status, api, date, dec, docName, invoiceStatus, owing, useAction, useApi, useCan, useFmt } from '../lib';
+import { StageTag } from './Crm';
 
 const blank = { name: '', contact: '', email: '', phone: '', city: '', terms_days: 30, notes: '' };
 
@@ -138,6 +139,22 @@ export function PartnerDetail() {
           </div>
         </div>
       </div>
+      {data.deals.length > 0 && (
+        <div className="section">
+          <h2>Deals</h2>
+          <div className="sheet">
+            <table className="ledger">
+              <thead><tr><th>Number</th><th>What they wanted</th><th>Enquiry</th><th className="r">Value</th><th /></tr></thead>
+              <tbody>
+                {data.deals.map((d: any) => (
+                  <tr key={d.id}><td className="nowrap"><Link to={`/crm/deals/${d.id}`}>{d.number}</Link></td><td>{d.title}</td><td className="nowrap">{date(d.created_date)}</td>
+                    <td className="r">{money(d.value)}</td><td><StageTag stage={d.stage} /></td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
       {edit && <PartnerModal kind={p.kind} partner={p} onClose={() => setEdit(false)} onSaved={() => { setEdit(false); reload(); }} />}
     </Page>
   );

@@ -1,0 +1,72 @@
+{
+  "name": "Granary",
+  "dataColors": [
+    "#1F6F54",
+    "#C9B27A",
+    "#9CC4B1",
+    "#15231C",
+    "#A23B32",
+    "#5B8DB8",
+    "#8A6FA8",
+    "#55655C"
+  ],
+  "good": "#1F6F54",
+  "neutral": "#C9B27A",
+  "bad": "#A23B32",
+  "background": "#FFFFFF",
+  "foreground": "#15231C",
+  "tableAccent": "#1F6F54",
+  "visualStyles": {
+    "*": {
+      "*": {
+        "background": [
+          {
+            "show": true,
+            "color": {
+              "solid": {
+                "color": "#FFFFFF"
+              }
+            },
+            "transparency": 0
+          }
+        ],
+        "border": [
+          {
+            "show": true,
+            "color": {
+              "solid": {
+                "color": "#D3DBD3"
+              }
+            },
+            "radius": 3
+          }
+        ],
+        "title": [
+          {
+            "fontColor": {
+              "solid": {
+                "color": "#15231C"
+              }
+            },
+            "fontSize": 11,
+            "bold": true
+          }
+        ]
+      }
+    },
+    "page": {
+      "*": {
+        "background": [
+          {
+            "color": {
+              "solid": {
+                "color": "#F2F5F1"
+              }
+            },
+            "transparency": 0
+          }
+        ]
+      }
+    }
+  }
+}

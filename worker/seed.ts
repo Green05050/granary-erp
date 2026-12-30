@@ -3,6 +3,7 @@
 // the same posting engine the live app uses. Nothing here is hand-written ledger data.
 
 import { Ctx, Row, addDays, uid } from './core/ctx';
+import { createDeal, logDeal, winDeal } from './core/crm';
 import {
   completeWorkOrder, confirmOrder, createOrder, createWorkOrder, creditInvoice, invoiceOrder, owing, payInvoice, postJournal, requirements, shipOrder,
 } from './core/engine';
@@ -47,7 +48,7 @@ const CHART: [code: string, name: string, type: string, role: string | null][] =
 
 /** Everything the business has recorded, in an order that is safe to delete (children before parents). */
 export const BUSINESS_TABLES = [
-  'activity', 'journal_lines', 'journal_entries', 'payments', 'invoice_lines', 'invoices', 'shipment_lines', 'shipments',
+  'activity', 'deal_log', 'deals', 'journal_lines', 'journal_entries', 'payments', 'invoice_lines', 'invoices', 'shipment_lines', 'shipments',
   'order_lines', 'orders', 'work_orders', 'bom_lines', 'boms', 'stock_moves', 'supplier_prices', 'budgets', 'products',
   'partners', 'tax_codes', 'accounts', 'settings',
 ];
@@ -267,6 +268,7 @@ function buildDemo(ctx: Ctx, acct: Map<string, string>, std: string, zero: strin
     events.get(d)!.push(fn);
   };
   const onOrder = new Map<string, number>();
+  const firstOrders = new Map<string, Row>(); // customer id -> their first order, which the CRM shows as a won deal
   const bank = ctx.roles.bank;
   const manual = (d: number, memo: string, lines: any[]) =>
     postJournal(ctx, dateOf(d), memo, { ref_type: 'manual', ref_id: null, ref_number: null }, lines);
@@ -396,6 +398,7 @@ function buildDemo(ctx: Ctx, acct: Map<string, string>, std: string, zero: strin
     orderItems.push({ product_id: P.delivery.id, qty: 1 });
     const { order, lines } = createOrder(ctx, 'sale', { partner_id: customer.row.id, date: dateOf(d) }, orderItems);
     confirmOrder(ctx, order);
+    if (!firstOrders.has(customer.row.id)) firstOrders.set(customer.row.id, order);
     const shipDay = d + (weekday(d) === 5 ? 3 : 1);
     on(shipDay, () => deliver(shipDay, order, lines, customer));
   };
@@ -433,16 +436,89 @@ function buildDemo(ctx: Ctx, acct: Map<string, string>, std: string, zero: strin
   }
 
   // A few documents left at early stages so there is something to work on straight away.
-  createOrder(ctx, 'sale', { partner_id: customers[7].row.id, date: today, notes: 'Quote for the spring range' }, [
+  const spring = createOrder(ctx, 'sale', { partner_id: customers[7].row.id, date: today, notes: 'Quote for the spring range' }, [
     { product_id: P.ethiopia250.id, qty: 24 }, { product_id: P.decaf250.id, qty: 18 }, { product_id: P.delivery.id, qty: 1 },
   ]);
-  createOrder(ctx, 'sale', { partner_id: customers[5].row.id, date: addDays(today, -1), notes: 'Welcome gifts for guest rooms' }, [
+  const welcome = createOrder(ctx, 'sale', { partner_id: customers[5].row.id, date: addDays(today, -1), notes: 'Welcome gifts for guest rooms' }, [
     { product_id: P.giftTrio.id, qty: 12 }, { product_id: P.delivery.id, qty: 1 },
   ]);
   createOrder(ctx, 'purchase', { partner_id: sup.rift.id, date: today, due_date: addDays(today, 12) }, [
     { product_id: P.ethiopia.id, qty: 100, unit_price: 640 },
   ]);
   createWorkOrder(ctx, P.house250.id, 96, today);
+  if (!long) buildDeals(ctx, today, customers.map((c) => c.row), firstOrders, spring.order, welcome.order);
+}
+
+/**
+ * The CRM side of the demo: how some of the customers above were won, who was lost, and who is being
+ * talked to now. Won deals point at the customer's real first order, so the figures agree with Sales.
+ */
+function buildDeals(ctx: Ctx, today: string, customers: Row[], firstOrders: Map<string, Row>, spring: Row, welcome: Row) {
+  const REP = 'Nadia Rahman';
+  const ago = (n: number) => addDays(today, -n);
+  const person = (p: Row) => ({ partner_id: p.id, company: p.name, contact: p.contact, email: p.email, phone: p.phone, city: p.city });
+  const prospect = (company: string, contact: string, city: string, n: number) => ({
+    company, contact, city, phone: `01632 960${n}`, email: `${contact.split(' ')[0].toLowerCase()}@${company.toLowerCase().replace(/[^a-z]+/g, '')}.example`,
+  });
+
+  // Won: customer, how they found us, days from enquiry to order, what was said along the way
+  const won: [number, string, number, string, string][] = [
+    [0, 'Referral', 12, 'Regular espresso supply', 'Tried the Espresso Blend on site. Wants delivery every fortnight.'],
+    [6, 'Trade show', 26, 'Stock the 250g range', 'Met at the regional food show. Asked for shelf-ready packs.'],
+    [8, 'Website', 19, 'Wholesale 250g bags', 'Comparing three roasters. Liked that we print the roast date.'],
+    [4, 'Referral', 9, 'House Blend for the kitchen', 'The Copper Kettle recommended us.'],
+    [10, 'Walk-in', 15, 'Coffee for the office', 'Staff voted for the House Blend.'],
+    [9, 'Trade show', 31, 'Coffee for the garden centre shop', 'Needed sign-off from the owner, who was away.'],
+  ];
+  const past: { created: string; add: () => void }[] = won.flatMap(([i, source, took, title, note]) => {
+    const p = customers[i], order = firstOrders.get(p.id);
+    if (!order) return [];
+    const created = addDays(order.date, -took);
+    return [{ created, add: () => {
+      const deal = createDeal(ctx, { ...person(p), title, source, order_id: order.id, value: order.subtotal, stage: 'quoted' }, created, REP);
+      logDeal(ctx, deal, addDays(created, 2), 'call', note, REP);
+      logDeal(ctx, deal, addDays(created, Math.max(3, took - 4)), 'stage', `Quote ${order.number} sent`, REP);
+      winDeal(ctx, deal, order, order.date, REP);
+    } }];
+  });
+
+  // Lost: who, how they found us, value, days ago it started, days it lasted, why, what was said
+  const lost: [Row, string, string, number, number, number, string, string][] = [
+    [prospect('Kingfisher Lodge Hotel', 'Marcus Dell', 'Exeter', 201), 'Cold call', 'Breakfast coffee for 40 rooms', 62000, 120, 34, 'Price', 'Their current supplier is 9% cheaper on 1kg bags.'],
+    [prospect('Fable & Co Bookshop', 'Ines Moreau', 'Bath', 202), 'Website', 'Beans for a new reading corner', 18500, 88, 41, 'Not ready to buy', 'Shop fit-out pushed back to next year.'],
+    [prospect('Redcliffe Studios', 'Joel Barrett', 'Bristol', 203), 'Cold call', 'Office coffee, 25 people', 14000, 70, 21, 'No reply', 'Left two messages after sending prices.'],
+    [prospect('Marlow Street Bakery', 'Aisha Conteh', 'Cardiff', 204), 'Trade show', 'Espresso for two branches', 54000, 52, 27, 'Chose a competitor', 'Went with a roaster who lends them a machine.'],
+  ];
+  for (const [who, source, title, value, started, lasted, reason, note] of lost) {
+    past.push({ created: ago(started), add: () => {
+      const deal = createDeal(ctx, { ...who, title, source, value, stage: 'lost', lost_reason: reason, closed_date: ago(started - lasted) }, ago(started), REP);
+      logDeal(ctx, deal, ago(started - 5), 'call', note, REP);
+      logDeal(ctx, deal, ago(started - lasted), 'stage', `Lost: ${reason}`, REP);
+    } });
+  }
+
+  // Open: fields, days since the enquiry, and the log so far (days ago, kind, note)
+  const open: [Row, number, [number, string, string][]][] = [
+    [{ ...person(customers[7]), title: 'Spring range for the deli counter', source: 'Existing customer', stage: 'quoted', order_id: spring.id, value: spring.subtotal, next_step: 'Call to ask what they thought of the quote', next_date: addDays(today, 3) },
+      9, [[6, 'meeting', 'Tasted the Ethiopia and the decaf. Wants both on the shelf by March.'], [0, 'stage', `Quote ${spring.number} sent`]]],
+    [{ ...person(customers[5]), title: 'Welcome gifts for guest rooms', source: 'Existing customer', stage: 'quoted', order_id: welcome.id, value: welcome.subtotal, next_step: 'Chase for an answer', next_date: today },
+      14, [[11, 'call', 'Would like a gift box in each suite.'], [1, 'stage', `Quote ${welcome.number} sent`]]],
+    [{ ...prospect('Appletree Lane Bakery', 'Rosa Whitlock', 'Exeter', 205), title: 'House Blend for a new bakery', source: 'Referral', stage: 'contacted', value: 38000, next_step: 'Drop off 500g of samples', next_date: ago(2) },
+      18, [[15, 'call', 'Opening in six weeks. Needs beans, filters and cups.'], [8, 'email', 'Sent the price list and asked about weekly volume.']]],
+    [{ ...prospect('Station Yard Workspace', 'Dev Malhotra', 'Bristol', 206), title: 'Coffee for 60 desks', source: 'Website', stage: 'contacted', value: 45000, next_step: 'Visit the site and count machines', next_date: addDays(today, 5) },
+      11, [[9, 'email', 'Asked for prices per cup, not per kilo.']]],
+    [{ ...prospect('Cobble Hill Farm Shop', 'Hattie Brooks', 'Frome', 207), title: 'Try the 250g range', source: 'Trade show', stage: 'contacted', value: 22000 },
+      25, [[22, 'call', 'Interested, but wants to see how the packs look on a shelf.']]],
+    [{ ...prospect('Estuary Surf School', 'Finn Garrity', 'Croyde', 208), title: 'Beans and cups for the beach kiosk', source: 'Website', stage: 'new', value: 16000, next_step: 'First call', next_date: addDays(today, 1) }, 2, []],
+    [{ ...prospect('Larkspur Dental Practice', 'Dr Samira Haddad', 'Taunton', 209), title: 'Waiting room coffee', source: 'Walk-in', stage: 'new', value: 9000, next_step: 'First call', next_date: today }, 1, []],
+  ];
+  for (const [fields, started, log] of open) {
+    past.push({ created: ago(started), add: () => {
+      const deal = createDeal(ctx, fields, ago(started), REP);
+      for (const [n, kind, note] of log) logDeal(ctx, deal, ago(n), kind, note, REP);
+    } });
+  }
+  past.sort((a, b) => a.created.localeCompare(b.created)).forEach((p) => p.add()); // so that numbers run in date order
 }
 
 function mulberry32(seed: number) {

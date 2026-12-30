@@ -34,6 +34,18 @@ export function Learn() {
           add lines to those two ledgers in the right order.
         </p>
 
+        <h2>Before the order: the CRM</h2>
+        <p>
+          CRM stands for <b>customer relationship management</b>. An ERP begins when a customer orders; a CRM covers everything before
+          that. Each possible sale is a <b>deal</b> that moves through stages: new, contacted, quoted, then won or lost. Together the open
+          deals are the <Link to="/crm/pipeline">pipeline</Link>. Multiplying each deal's value by its chance of being won gives a rough
+          forecast of sales still to come.
+        </p>
+        <p>
+          In many companies the CRM and the ERP are separate systems, and someone retypes the customer and the order when a deal is won.
+          Here they are one. Creating a quote adds the customer, and marking the deal as won confirms the order.
+        </p>
+
         <h2>Order to cash: the sales cycle</h2>
         <p>
           A sale passes through four documents. Notice that the order itself posts nothing. A promise to deliver is not yet a sale, so
@@ -165,6 +177,10 @@ export function Learn() {
         <p>Work through these in order. After each step, open the order and read the "What this posted" section at the bottom.</p>
         <ol>
           <li>
+            <b>Win a customer.</b> On the <Link to="/crm/pipeline">Pipeline</Link>, open Estuary Surf School. Record a call, create a quote,
+            then mark it as won. Find the new customer and the new sales order. How many times did you type their name?
+          </li>
+          <li>
             <b>Sell something.</b> Go to <Link to="/sales/orders/new">New sales order</Link>, pick a customer, add two products and save
             and confirm. Look at the product's available quantity before and after. What changed, and what did not?
           </li>
@@ -241,6 +257,9 @@ export function Learn() {
           <dt>Audit trail</dt><dd>A permanent record of who changed what and when.</dd>
           <dt>Lead time</dt><dd>How long a supplier takes from order to delivery.</dd>
           <dt>Safety stock</dt><dd>Extra stock held to cover demand that turns out higher than forecast.</dd>
+          <dt>CRM</dt><dd>Customer relationship management: keeping track of possible customers up to the point where they order.</dd>
+          <dt>Pipeline</dt><dd>All the deals still open, by how close they are to a yes.</dd>
+          <dt>Win rate</dt><dd>Deals won as a share of deals that ended either way.</dd>
           <dt>MRP</dt><dd>Material requirements planning: working out what to make and buy, and when, from forecast demand and bills of materials.</dd>
           <dt>Dependent demand</dt><dd>Demand for a material that comes from making something else, not from customers.</dd>
           <dt>Variance</dt><dd>The difference between a budgeted figure and the actual one. Favourable if it helps profit, adverse if it hurts.</dd>

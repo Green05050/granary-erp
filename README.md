@@ -1,5 +1,8 @@
 # Granary ERP
 
+**Try it: [erp.orhunozyurek.com](https://erp.orhunozyurek.com).** Pick a role and you get your own copy of the demo
+company, so you can change anything. No sign-up.
+
 **The business problem.** A small manufacturer usually runs on separate spreadsheets: one for orders,
 one for stock, one for suppliers, and an accounts package that knows about none of them. The same sale
 gets typed three times, the stock figure is whatever someone last remembered to change, and nobody
@@ -11,7 +14,7 @@ customer can be invoiced, with no retyping. On top of that single set of records
 manager needs: what to make and buy next, which suppliers to trust, and whether the business is on
 budget and will have cash.
 
-Granary is a small, complete ERP for a trading or light-manufacturing business: sales, purchasing,
+Granary is a small, complete ERP for a trading or light-manufacturing business: CRM, sales, purchasing,
 inventory, production and double-entry accounting, with production planning, supplier scoring,
 budgets, a cash-flow forecast, user roles and an audit trail. It runs on Cloudflare Workers with a D1
 (SQLite) database and a React front end.
@@ -25,7 +28,7 @@ It is also built to teach. Every document shows the journal entries and stock mo
 as T-accounts, and there is a built-in guide with exercises under "How an ERP works".
 
 The [`analytics/`](analytics/) folder holds four projects that use the same data: a SQL reporting model
-with graded questions (SQLite and PostgreSQL), an Excel financial model, a Power BI build guide, and a
+with graded questions (SQLite and PostgreSQL), an Excel financial model, a Power BI report, and a
 Python forecasting engine.
 
 ![A sales order showing its progress, its deliveries and invoices, and the ledger entries it posted as T-accounts](docs/screenshots/sales-order.png)
@@ -35,12 +38,14 @@ Python forecasting engine.
 | ![Dashboard](docs/screenshots/dashboard.png) | ![Production plan: what to make and buy, in order](docs/screenshots/production-plan.png) |
 | ![The week-by-week working behind the plan](docs/screenshots/production-plan-detail.png) | ![Demand forecast with four methods compared](docs/screenshots/forecast.png) |
 | ![Supplier scorecard](docs/screenshots/supplier-scorecard.png) | ![Budget against actual](docs/screenshots/budget.png) |
+| ![CRM pipeline: open deals by stage](docs/screenshots/crm-pipeline.png) | ![A deal with its quote, next step and history](docs/screenshots/crm-deal.png) |
 | ![Cash-flow forecast](docs/screenshots/cash-flow.png) | ![Credit note with returned goods](docs/screenshots/credit-note.png) |
 
 ## What it does
 
 | Area | Features |
 |---|---|
+| CRM | Enquiries through a pipeline (new, contacted, quoted, won, lost), a log of calls and emails, follow-ups due, win rate and reasons for losing. A quote raised on a deal becomes the sales order when it is won |
 | Sales | Quotes, sales orders, part deliveries, invoices, payments, credit notes, returns and refunds |
 | Purchasing | Purchase orders, part receipts, supplier bills with three-way match, payments, supplier credits |
 | Suppliers | Price and lead time per supplier per product, a scorecard from delivery records, a sourcing recommendation |
@@ -71,8 +76,8 @@ API (`wrangler dev`, port 8787) and the front end (`vite`, port 5173) together.
 ## Tests
 
 ```bash
-npm test               # 25 tests: the posting engine, forecasting, production planning, controls and the private demo
-npm run smoke          # 115 end-to-end checks against http://localhost:8787
+npm test               # 26 tests: the posting engine, forecasting, production planning, controls, CRM and the private demo
+npm run smoke          # 126 end-to-end checks against http://localhost:8787
 ```
 
 The unit tests need no database or server, because the business rules are plain functions. The demo tests
@@ -86,7 +91,7 @@ the receivable and payable accounts. It also sends requests at the same moment t
 twice, checks what each role is refused, and checks the security headers.
 
 GitHub Actions runs both on every push, then rebuilds the analytics warehouse, reconciles it to the
-ledgers and runs every SQL answer. A second job loads the model into PostgreSQL and checks that all
+ledgers, runs every SQL answer and checks the Power BI project against the data. A second job loads the model into PostgreSQL and checks that all
 26 PostgreSQL answers match the SQLite ones.
 
 ## Deploy to Cloudflare
@@ -130,7 +135,7 @@ flowchart TD
 | Screens | React 18, TypeScript, Vite |
 | API | Hono on Cloudflare Workers |
 | Business rules | Plain TypeScript functions with no database access |
-| Database | Cloudflare D1 (SQLite), 25 tables, versioned migrations |
+| Database | Cloudflare D1 (SQLite), 27 tables, versioned migrations |
 | Demo | The same API and SQLite (sql.js) running in the visitor's browser |
 | Tests | Vitest, an end-to-end Node script, GitHub Actions |
 | Analytics | SQL (SQLite and PostgreSQL), Excel, Python (pandas, statsmodels), Power BI |
@@ -140,6 +145,7 @@ migrations/                Database schema, one file per version
 worker/
   core/ctx.ts              Unit of work: collects changes, emits one atomic batch of SQL with a staleness check
   core/engine.ts           The business rules: what each document posts to stock and to the ledger
+  core/crm.ts              Deals: stages, quoting, winning and losing
   core/forecast.ts         Four forecasting methods, how they are scored, and reorder-point maths
   core/mrp.ts              Production planning: time-phased, multi-level MRP
   queries.ts               Demand history, supplier scorecard and sourcing recommendation
@@ -157,7 +163,7 @@ tests/engine.test.ts       Unit tests for the business rules
 tests/demo.test.ts         The API on two private demo copies, side by side
 scripts/smoke.mjs          End-to-end test
 scripts/export-demo.ts     Writes the demo company to a SQLite file for the analytics projects
-analytics/                 SQL reporting model and questions, Excel model, Power BI guide, Python forecasting engine
+analytics/                 SQL reporting model and questions, Excel model, Power BI report, Python forecasting engine
 ```
 
 ### Design decisions
@@ -229,6 +235,10 @@ ahead. It is a pure function, tested without a database, including a three-level
 with its last receipt; quality is the value of supplier credits against bills. Nobody rates a supplier by
 hand. The sourcing recommendation is the cheapest supplier scoring 70 or more.
 
+**A deal and its quote are one thing.** Quoting a deal creates a draft sales order and links the two. Winning the deal
+confirms that order, and confirming the order wins the deal, so sales and the warehouse never hold different
+versions of what was agreed. The deal reads its value from the quote rather than keeping a second figure.
+
 **Rates and prices are copied onto documents.** An order line stores the price and tax rate it was written
 with. Changing a product's price later does not alter history.
 
@@ -255,7 +265,7 @@ with. Changing a product's price later does not alter history.
 |---|---|
 | Owner | Everything, including users, settings and erasing data |
 | General manager | Sales, purchasing, warehouse and accounts work |
-| Sales | Customers, quotes and sales orders |
+| Sales | Deals, customers, quotes and sales orders |
 | Purchasing | Suppliers, purchase orders, products |
 | Warehouse and production | Deliveries, receipts, stock adjustments, products, bills of materials, work orders |
 | Accounts | Invoices, bills, payments, credit notes, journals, chart of accounts |
@@ -284,7 +294,7 @@ with. Changing a product's price later does not alter history.
 |---|---|
 | [SQL](analytics/sql/) | A star schema built from the ERP's tables in plain SQL, reconciled to the ledgers, and 26 graded questions from `SELECT` to window functions. Answered for SQLite and for PostgreSQL, with a script that checks the two agree |
 | [Excel](analytics/excel/) | A financial model with live formulas: budget against actual (`SUMIFS`), a product lookup (`INDEX`, `MATCH`, `XLOOKUP`), a PivotTable and a scenario sheet |
-| [Power BI](analytics/powerbi/) | A build guide for a three-page report: the model, about 40 DAX measures, page layouts, and reference figures to check against. There is no `.pbix`; Power BI Desktop is needed to build one |
+| [Power BI](analytics/powerbi/) | A three-page report saved as a Power BI project: a star schema with 16 relationships, 40 DAX measures, and sales, finance and operations pages. Checked by script; not yet opened in Power BI Desktop, which needs Windows |
 | [Forecasting](analytics/forecasting/) | Seven methods, from naive to Holt-Winters and ARIMA, tested by rolling-origin validation, with the scores, charts and a plain account of where the results mislead |
 
 ## How this was built
@@ -303,12 +313,14 @@ This is a learning and portfolio project, not accounting software to run a real 
 Still open:
 
 - The screens have no automated tests, and the web app does not share type definitions with the API
-- It has been tested on a local Worker and database, not yet under load on Cloudflare's network
+- It has not been tested under load
+- The CRM has no email link or reminders, and a deal belongs to the company rather than to one salesperson
 - The optimistic lock is one version number for the whole company, so any two saves at the same moment
   clash, even unrelated ones. That is fine for a small team and would not suit a busy one
 - The production plan assumes unlimited capacity: it does not know how many batches the roaster can do in a day
 - The cash-flow forecast leaves out tax payments and assumes customers pay on their due date
-- The Power BI measures were written against the model but not run in Power BI Desktop
+- The Power BI report has been checked against Microsoft's file schemas and the data, but not opened in Power BI Desktop,
+  so its measures have not been run there
 - The Excel model was checked by recalculating it in LibreOffice, not opened in Excel itself
 
 Missing on purpose:

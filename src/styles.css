@@ -330,3 +330,17 @@ input[type='file'] { padding: 6px; background: var(--surface); }
 .slider output { font-variant-numeric: tabular-nums; font-weight: 600; }
 .slider input[type='range'] { width: 100%; accent-color: var(--green); padding: 0; border: 0; background: none; height: 24px; }
 .slider small { font-size: 13px; }
+
+/* ---------- CRM pipeline ---------- */
+.board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; align-items: start; }
+.board section { border-top: 1.5px solid var(--ink); }
+.board header { padding: 9px 0 10px; }
+.board h2 { font-size: 15px; display: flex; justify-content: space-between; }
+.board h2 span { color: var(--ink-soft); font-weight: 500; }
+.board header p, .board .none { margin: 1px 0 0; font-size: 13px; color: var(--ink-soft); }
+.deal { display: grid; gap: 3px; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 11px 13px; margin-bottom: 8px; color: var(--ink); font-size: 14.5px; }
+.deal:hover { border-color: var(--green); text-decoration: none; }
+.deal .top { display: flex; justify-content: space-between; gap: 12px; }
+.deal b { font-weight: 600; }
+.deal small { font-size: 13px; color: var(--ink-soft); }
+@media (max-width: 760px) { .board { grid-template-columns: 1fr; } }

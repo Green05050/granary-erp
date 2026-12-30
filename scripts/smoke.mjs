@@ -353,6 +353,35 @@ check('dashboard loads', dash.months.length === 6 && dash.bank > 0);
 const exported = await get('/export/journal');
 check('journal export balances', exported.length > 500 && exported.reduce((s, r) => s + r.debit - r.credit, 0) === 0);
 
+// ----- CRM: from an enquiry to an order -----
+const pipe = await get('/deals');
+check('the demo has open, won and lost deals, and the totals add up', pipe.summary.open + pipe.summary.won + pipe.summary.lost === pipe.rows.length && pipe.summary.open > 0 && pipe.summary.won > 0 && pipe.summary.lost > 0
+  && pipe.summary.open_value === pipe.rows.filter((d) => !['won', 'lost'].includes(d.stage)).reduce((t, d) => t + d.value, 0));
+const enquiry = { company: 'Smoke Test Café', title: 'Beans', source: 'Website', value: 5000, next_date: day(0), next_step: 'Call' };
+await accounts.post('/deals', enquiry, 403);
+await viewer.post('/deals', enquiry, 403);
+await sales.post('/deals', { ...enquiry, source: 'Telepathy' }, 400);
+const due = (await get('/reports/dashboard')).todo.follow_ups;
+const deal = await sales.post('/deals', enquiry);
+check('a follow-up due today appears on the dashboard', (await get('/reports/dashboard')).todo.follow_ups === due + 1);
+await sales.post(`/deals/${deal.id}/contact`, { kind: 'call', note: 'Hello', date: day(5) }, 400);
+await sales.post(`/deals/${deal.id}/contact`, { kind: 'call', note: 'Hello' });
+check('recording a call moves a new deal to Contacted', (await get(`/deals/${deal.id}`)).deal.stage === 'contacted');
+await sales.post(`/deals/${deal.id}/won`, {}, 400);
+const quote = await sales.post(`/deals/${deal.id}/quote`, { lines: [{ product_id: item.id, qty: 2 }] });
+await sales.post(`/deals/${deal.id}/quote`, { lines: [{ product_id: item.id, qty: 2 }] }, 400);
+const added = (await get('/partners?kind=customer')).filter((p) => p.name === 'Smoke Test Café');
+check('a quote makes the prospect a customer, once', added.length === 1 && (await get(`/partners/${added[0].id}`)).deals.length === 1);
+await sales.post(`/deals/${deal.id}/won`);
+const wonOrder = await get(`/orders/${quote.order_id}`);
+check('winning the deal confirms the order', wonOrder.order.status === 'confirmed' && wonOrder.deal.id === deal.id);
+await sales.post(`/deals/${deal.id}/lost`, { reason: 'Price' }, 400);
+const second = await sales.post('/deals', { ...enquiry, company: 'Second Café' });
+const secondQuote = await sales.post(`/deals/${second.id}/quote`, { lines: [{ product_id: item.id, qty: 1 }] });
+await sales.post(`/deals/${second.id}/lost`, { reason: 'Price' });
+check('losing a deal cancels its quote', (await get(`/orders/${secondQuote.order_id}`)).order.status === 'cancelled');
+await books('after the CRM');
+
 // ----- Users and the audit trail -----
 const staff = await post('/users', { name: 'New Starter', email: 'starter@smoke.example', role: 'warehouse', password: crypto.randomUUID() });
 await post('/users', { name: 'Dup', email: 'starter@smoke.example', role: 'sales', password: crypto.randomUUID() }, 409);

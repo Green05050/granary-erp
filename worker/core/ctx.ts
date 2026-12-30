@@ -25,7 +25,7 @@ export function addDays(date: string, days: number): string {
 
 const PREFIX: Record<string, string> = {
   so: 'SO', po: 'PO', dn: 'DN', grn: 'GRN', inv: 'INV', bill: 'BILL',
-  pay: 'PAY', wo: 'WO', je: 'JE', adj: 'ADJ', cn: 'CN', sc: 'SC',
+  pay: 'PAY', wo: 'WO', je: 'JE', adj: 'ADJ', cn: 'CN', sc: 'SC', deal: 'DL',
 };
 
 const MAX_PARAMS = 90; // D1 allows 100 bound parameters per statement

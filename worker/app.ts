@@ -4,6 +4,7 @@ import { currentUser } from './auth';
 import { AppError } from './core/ctx';
 import { AppEnv } from './http';
 import { admin } from './routes/admin';
+import { crm } from './routes/crm';
 import { finance } from './routes/finance';
 import { production } from './routes/production';
 import { trading } from './routes/trading';
@@ -61,6 +62,7 @@ app.use('*', async (c, next) => {
 });
 
 app.route('/', admin);
+app.route('/', crm);
 app.route('/', trading);
 app.route('/', production);
 app.route('/', finance);

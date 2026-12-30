@@ -1,6 +1,7 @@
 // Customers and suppliers, products and stock, orders, invoices, bills and credit notes.
 import { Hono } from 'hono';
 import { AppError, Row, addDays, uid } from '../core/ctx';
+import { followOrder } from '../core/crm';
 import {
   adjustStock, cancelOrder, confirmOrder, createOrder, createWorkOrder, creditInvoice, invoiceOrder, payInvoice,
   setOrderLines, shipOrder,
@@ -43,11 +44,13 @@ trading.get('/partners/:id', async (c) => {
   const db = c.env.DB;
   const id = c.req.param('id');
   const partner = await mustFind(db, 'SELECT * FROM partners WHERE id=?', id, 'Contact');
-  const [orders, invoices] = await Promise.all([
+  const [deals, orders, invoices] = await Promise.all([
+    all(db, `SELECT d.id, d.number, d.title, d.stage, d.created_date, COALESCE(o.subtotal, d.value) value FROM deals d LEFT JOIN orders o ON o.id = d.order_id
+             WHERE d.partner_id=? ORDER BY d.created_date DESC, d.number DESC`, id),
     all(db, 'SELECT id, kind, number, date, status, total FROM orders WHERE partner_id=? ORDER BY date DESC, number DESC LIMIT 50', id),
     all(db, 'SELECT id, kind, is_credit, number, date, due_date, status, total, paid, credited FROM invoices WHERE partner_id=? ORDER BY date DESC, number DESC LIMIT 50', id),
   ]);
-  return c.json({ partner, orders, invoices, today: today() });
+  return c.json({ partner, deals, orders, invoices, today: today() });
 });
 
 const partnerFields = (b: Row) => ({
@@ -253,7 +256,8 @@ trading.get('/orders/:id', async (c) => {
   const order = await mustFind(
     db, `SELECT o.*, p.name partner_name, p.terms_days, p.city partner_city, p.email partner_email
          FROM orders o JOIN partners p ON p.id = o.partner_id WHERE o.id = ?`, id, 'Order');
-  const [lines, shipments, invoices, payments, tr] = await Promise.all([
+  const [deal, lines, shipments, invoices, payments, tr] = await Promise.all([
+    first(db, 'SELECT id, number, title FROM deals WHERE order_id = ?', id),
     all(db, `SELECT l.*, p.sku, p.kind product_kind, p.uom, p.on_hand FROM order_lines l JOIN products p ON p.id = l.product_id
              WHERE l.order_id = ? ORDER BY l.line_no`, id),
     all(db, `SELECT s.*, (SELECT SUM(qty) FROM shipment_lines WHERE shipment_id = s.id) qty,
@@ -264,7 +268,7 @@ trading.get('/orders/:id', async (c) => {
              WHERE i.order_id = ? ORDER BY pay.date, pay.number`, id),
     trace(db, 'root_id = ?', id),
   ]);
-  return c.json({ order, lines, shipments, invoices, payments, trace: tr, today: today() });
+  return c.json({ order, deal, lines, shipments, invoices, payments, trace: tr, today: today() });
 });
 
 trading.post('/orders', async (c) => {
@@ -327,6 +331,9 @@ trading.post('/orders/:id/:action', async (c) => {
       break;
     default: throw new AppError('Unknown action.', 404);
   }
+  // An order that began as a deal in the CRM takes the deal with it when it is confirmed or cancelled.
+  const deal = await first(db, 'SELECT * FROM deals WHERE order_id = ?', id);
+  if (deal) followOrder(ctx, deal, order, today(), c.get('user')!.name);
   await commit(db, ctx);
   audit(c, did, result?.number ?? order.number, `/orders/${id}`);
   return c.json({ ok: true, id: result?.id, number: result?.number });

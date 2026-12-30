@@ -30,6 +30,7 @@ jobs:
           npm run analytics:export
           python3 analytics/build_warehouse.py
           python3 analytics/sql/run_solutions.py > /dev/null
+          python3 analytics/powerbi/check_report.py
 
   postgres:
     runs-on: ubuntu-latest

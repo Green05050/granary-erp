@@ -67,6 +67,30 @@ describe('private demo copies', () => {
     expect((await b.call('sales', 'GET', '/partners?kind=customer')).data.some((p: any) => p.name === 'Only in copy A')).toBe(false);
   });
 
+  it('takes a deal from enquiry to order, adding the customer on the way', async () => {
+    const v = await visitor();
+    const before = (await v.call('viewer', 'GET', '/deals')).data;
+    expect(before.summary).toMatchObject({ open: 7, won: 6, lost: 4 });
+    for (const d of before.rows.filter((r: any) => r.stage === 'won')) expect(d.order_status).toBe('done'); // real orders, not invented figures
+    expect((await v.call('warehouse', 'POST', '/deals', { company: 'X', title: 'y', source: 'Website' })).status).toBe(403);
+    const deal = (await v.call('sales', 'POST', '/deals', { company: 'Test Café', title: 'Beans', source: 'Website', value: 10000 })).data;
+    expect((await v.call('sales', 'POST', `/deals/${deal.id}/won`)).status).toBe(400); // nothing to accept yet
+    await v.call('sales', 'POST', `/deals/${deal.id}/contact`, { kind: 'call', note: 'Keen' });
+    const product = (await v.call('sales', 'GET', '/products')).data.find((p: any) => p.sku === 'HB-1KG');
+    const quote = (await v.call('sales', 'POST', `/deals/${deal.id}/quote`, { lines: [{ product_id: product.id, qty: 3 }] })).data;
+    v.reopen();
+    const quoted = (await v.call('sales', 'GET', `/deals/${deal.id}`)).data.deal;
+    expect(quoted).toMatchObject({ stage: 'quoted', value: product.sale_price * 3, order_status: 'draft' });
+    expect((await v.call('sales', 'POST', `/deals/${deal.id}/won`)).status).toBe(200);
+    expect((await v.call('sales', 'GET', `/orders/${quote.order_id}`)).data.order).toMatchObject({ status: 'confirmed', partner_name: 'Test Café' });
+    expect((await v.call('viewer', 'GET', '/deals')).data.summary.won).toBe(7);
+    // Cancelling the order from the Sales side takes the win back.
+    await v.call('sales', 'POST', `/orders/${quote.order_id}/cancel`);
+    expect((await v.call('sales', 'GET', `/deals/${deal.id}`)).data.deal).toMatchObject({ stage: 'lost', lost_reason: 'Order cancelled' });
+    expect((await v.call('sales', 'POST', `/deals/${deal.id}/reopen`)).status).toBe(200);
+    expect(await v.books()).toBe(true);
+  });
+
   it('refuses what the server refuses: owner pages, duplicates, bad references and half-saved work', async () => {
     const v = await visitor();
     for (const path of ['/users', '/activity']) expect((await v.call('manager', 'GET', path)).status).toBe(403);

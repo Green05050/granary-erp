@@ -7,7 +7,7 @@ starts with the business problem it solves.
 |---|---|---|
 | [`sql/`](sql/) | A reporting model (star schema) built from the ERP's tables, and 26 graded SQL questions answered for both SQLite and PostgreSQL | SQL, SQLite, PostgreSQL |
 | [`excel/`](excel/) | A financial model: budget against actual, a product lookup, a PivotTable and a scenario sheet, all live formulas | Excel |
-| [`powerbi/`](powerbi/) | A build guide for a three-page Power BI report on that model, with the DAX measures and figures to check against | Power BI, DAX |
+| [`powerbi/`](powerbi/) | A three-page Power BI report on that model, saved as a project of text files, with figures to check it against | Power BI, DAX |
 | [`forecasting/`](forecasting/) | A demand forecasting engine that tests seven methods by rolling-origin validation | Python, pandas, statsmodels |
 
 All of it runs on **synthetic data**: three years of trading by Harbour Lane Coffee Roasters Ltd,
@@ -28,11 +28,11 @@ data/csv/*.csv            the same tables as CSV, for Power BI
       +--> sql/02_solutions.sql        python analytics/sql/run_solutions.py
       +--> sql/postgres/               python analytics/sql/postgres/load.py, then check.py
       +--> excel/                      python analytics/excel/build_model.py
-      +--> powerbi/                    load the CSVs into Power BI Desktop
+      +--> powerbi/                    the report, which loads the CSVs
       +--> forecasting/forecast.py     python analytics/forecasting/forecast.py
 ```
 
-`warehouse.sqlite` and the CSV files are committed, so the SQL questions, the Power BI guide and the
+`warehouse.sqlite` and the CSV files are committed, so the SQL questions, the Power BI report and the
 forecasting script all work straight after cloning. You only need the first two steps to rebuild the
 data, for example with a different end date:
 

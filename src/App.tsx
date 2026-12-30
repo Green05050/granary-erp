@@ -3,6 +3,7 @@ import { NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { AppContext, Boot, ErrorBoundary, Loading, Permission, api } from './lib';
 import { demoRole, setDemoRole } from './demo/role';
 import { Login, PasswordModal, Setup } from './pages/Auth';
+import { DealDetail, FollowUps, Pipeline } from './pages/Crm';
 import { Dashboard } from './pages/Dashboard';
 import { AccountLedger, Accounts, Journal, Reports } from './pages/Finance';
 import { FinancePlanning } from './pages/FinancePlanning';
@@ -20,6 +21,7 @@ import { Activity, Users } from './pages/Users';
 
 // The last item says who sees the group: Finance is only for roles that may read the company's accounts.
 const NAV: [string, [string, string][], Permission?][] = [
+  ['CRM', [['/crm/pipeline', 'Pipeline'], ['/crm/follow-ups', 'Follow-ups']]],
   ['Sales', [['/sales/orders', 'Orders'], ['/sales/invoices', 'Invoices'], ['/sales/customers', 'Customers']]],
   ['Purchasing', [['/purchasing/orders', 'Orders'], ['/purchasing/bills', 'Bills'], ['/purchasing/suppliers', 'Suppliers'], ['/purchasing/performance', 'Supplier performance']]],
   ['Inventory', [['/inventory/products', 'Products'], ['/inventory/moves', 'Movements'], ['/inventory/reorder', 'Reorder and forecast']]],
@@ -132,6 +134,9 @@ export function App() {
           <ErrorBoundary key={location.pathname}>
           <Routes>
             <Route path="/" element={<Dashboard />} />
+            <Route path="/crm/pipeline" element={<Pipeline />} />
+            <Route path="/crm/follow-ups" element={<FollowUps />} />
+            <Route path="/crm/deals/:id" element={<DealDetail />} />
             <Route path="/sales/orders" element={<Orders kind="sale" />} />
             <Route path="/sales/orders/new" element={<OrderForm kind="sale" />} />
             <Route path="/purchasing/orders" element={<Orders kind="purchase" />} />

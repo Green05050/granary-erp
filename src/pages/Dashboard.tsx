@@ -13,6 +13,7 @@ export function Dashboard() {
   const margin = current.revenue && books ? (current.revenue - current.cost_of_sales) / current.revenue : 0;
   const t = data.todo;
   const todo: [number, string, string][] = [
+    [t.follow_ups, 'Follow-ups due with possible customers', '/crm/follow-ups'],
     [t.quotes, 'Quotes waiting to be confirmed', '/sales/orders'],
     [t.to_deliver, 'Sales orders to deliver', '/sales/orders'],
     [t.invoices_overdue, 'Customer invoices overdue', '/sales/invoices'],

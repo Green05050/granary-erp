@@ -53,6 +53,9 @@ Days Of Stock =
     VAR DaysInView = COUNTROWS ( dim_date )
     RETURN DIVIDE ( [Stock Value], DIVIDE ( [Cost of Sales], DaysInView ) )
 
+// ---------- Production ----------
+Units Produced = SUM ( fact_production[quantity] )
+
 // ---------- Suppliers ----------
 Purchase Orders = COUNTROWS ( fact_purchase_orders )
 On Time % = AVERAGE ( fact_purchase_orders[on_time] )
@@ -64,6 +67,10 @@ Supplier Return Rate % =
         - CALCULATE ( SUM ( fact_purchases[net_amount] ), fact_purchases[is_credit_note] = 1 ),
         CALCULATE ( SUM ( fact_purchases[net_amount] ), fact_purchases[is_credit_note] = 0 )
     )
+// Left empty for a supplier with no orders in view, who would otherwise score 30 for having no returns.
 // The same weighting as the scorecard inside Granary: on time 50, one delivery 20, quality 30.
 Supplier Score =
-    100 * ( 0.5 * [On Time %] + 0.2 * [In One Delivery %] + 0.3 * MAX ( 0, 1 - 10 * [Supplier Return Rate %] ) )
+    IF (
+        NOT ISBLANK ( [Purchase Orders] ),
+        100 * ( 0.5 * [On Time %] + 0.2 * [In One Delivery %] + 0.3 * MAX ( 0, 1 - 10 * [Supplier Return Rate %] ) )
+    )
